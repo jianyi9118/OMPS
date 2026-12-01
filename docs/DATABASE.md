@@ -4,7 +4,7 @@
 
 面向：维护和二次开发 OMPS 的技术人员。
 
-> 本文的字段清单由实际数据库结构生成（截至建表脚本 `2026_12_02_000016`，共 67 张表、713 个字段），表和关键字段的用途为人工说明。修改表结构后请同步更新本文。
+> 本文的字段清单由实际数据库结构生成（截至建表脚本 `2026_12_03_000017`，共 67 张表、714 个字段），表和关键字段的用途为人工说明。修改表结构后请同步更新本文。
 
 ## 1. 概述
 
@@ -828,6 +828,7 @@ erDiagram
 | `parent_id` | bigint(20) unsigned | 是 |  | 上级计划 |
 | `dept_id` | bigint(20) unsigned | 是 |  | 部门（departments.id） |
 | `level` | enum('long','annual','quarter','month','week','day') |  |  | long / annual / quarter / month / week / day，由起止日期自动判断 |
+| `kind` | enum('project','period') | 是 |  | 性质：project 项目 / period 时段计划；NULL 表示按日期自动判断（阅览方式） |
 | `period_key` | varchar(20) |  |  | 期间键（如 2026、2026-Q1、2026-03） |
 | `code` | varchar(30) |  |  |  |
 | `title` | varchar(150) |  |  |  |

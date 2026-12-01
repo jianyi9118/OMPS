@@ -4,7 +4,7 @@
 
 For: developers who maintain or extend OMPS.
 
-> The column lists are generated from the actual database (up to migration `2026_12_02_000016`: 67 tables, 713 columns); table and key column descriptions are written by hand. Update this file after changing the schema.
+> The column lists are generated from the actual database (up to migration `2026_12_03_000017`: 67 tables, 714 columns); table and key column descriptions are written by hand. Update this file after changing the schema.
 
 ## 1. Overview
 
@@ -828,6 +828,7 @@ The plan tree (long-term, annual, quarter, month, week, day). level follows the 
 | `parent_id` | bigint(20) unsigned | yes |  | Parent plan |
 | `dept_id` | bigint(20) unsigned | yes |  | Department (departments.id) |
 | `level` | enum('long','annual','quarter','month','week','day') |  |  | long / annual / quarter / month / week / day, derived from the dates |
+| `kind` | enum('project','period') | yes |  | Kind: project / period plan; NULL = decided from the dates (ways of reading) |
 | `period_key` | varchar(20) |  |  | Period key (2026, 2026-Q1, 2026-03...) |
 | `code` | varchar(30) |  |  |  |
 | `title` | varchar(150) |  |  |  |

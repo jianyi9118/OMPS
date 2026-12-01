@@ -359,7 +359,10 @@
         tds += '<td class="actc"><div class="ibs">' + html + "</div></td>";
       }
       // the record id on the row lets a jump find it (flashRow)
-      return "<tr" + (r && r.id !== undefined && r.id !== null ? ' data-row-id="' + esc(String(r.id)) + '"' : "") + ">" + tds + "</tr>";
+      // rowCls / rowAttr: extra class and attributes for a row (group headings in the plan views)
+      var cls = cfg.rowCls ? cfg.rowCls(r) : "";
+      return "<tr" + (r && r.id !== undefined && r.id !== null ? ' data-row-id="' + esc(String(r.id)) + '"' : "") + (cls ? ' class="' + esc(cls) + '"' : "") +
+        (cfg.rowAttr ? cfg.rowAttr(r) : "") + ">" + tds + "</tr>";
     }).join("") : '<tr class="empty"><td colspan="' + (cfg.cols.length + (cfg.acts ? 1 : 0)) + '">' + esc(cfg.empty || t("common.empty")) + "</td></tr>";
     wrap.innerHTML = '<table class="tbl"><thead><tr>' + head + "</tr></thead><tbody>" + body + "</tbody></table>";
     wrap.addEventListener("click", function (e) {

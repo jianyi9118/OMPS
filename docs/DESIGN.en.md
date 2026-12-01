@@ -1,6 +1,6 @@
 # OMPS Design Document
 
-Design document for the Organization Management Platform (OMPS · Organization Management & Performance System). Design version **v0.49**, 2026-11-26.
+Design document for the Organization Management Platform (OMPS · Organization Management & Performance System). Design version **v0.50**, 2026-12-01.
 
 This document explains **why the system is designed the way it is and what rules each feature follows**: architecture, permissions, plans and results, reports, reminders, devices, customization, multiple languages, interface conventions, and the implementation record of each phase. Other documents:
 
@@ -966,6 +966,35 @@ Everything from long-term plans to day plans is on this one page. Users can crea
 - **Filters:** This week, This month, This year, All; can filter by department and person; the search box searches both plan names and result content. When filtering, the parents of matching plans are also shown (in gray), so you can see which task a plan belongs to.
 - **Direct actions:** Clicking the add-sub-plan icon (+) opens a row of input boxes under that row; fill in the name, executors (multiple selection), time and share to add it. For plans the user is responsible for, the percentage can be changed directly in the "Done" column; clicking the record-results icon opens the dialog from 9.3.
 - **Unit plans and department plans:** The name is followed by "Unit" or the department name; departments can also have their own long-term plans.
+
+<a id="plan-views"></a>
+
+#### 9.4.1 Ways of reading (v0.50)
+
+Plans can be split into projects first and then years (long-term plan → project → year → month), or into years first and then projects (long-term plan → annual plan → project → quarter → month); both work. To read them, the system ignores how they were built and gives every plan two values: its **project path** (the project and sub-project it belongs to) and its **period** (its own year › quarter › month › week › day), then groups by the way chosen. The plans themselves do not change. Both "Plans & Results" and "My tasks" have the switch.
+
+| Way | Grouping | Notes |
+|---|---|---|
+| **Structure** | As built | The tree as before; the default |
+| **Time** | Year › quarter › month › week › day | Each period lists its plans, with the project they belong to after the name |
+| **Project** | Project › sub-project › year › … › day | A project's heading row is the project plan itself, so results can be recorded and sub-plans added there |
+| **Person** | Person › main plan › project › sub-project › year › … › day | A plan with several assignees appears under each of them, marked "Shared"; not offered on "My tasks" |
+| **Custom** | Any of person, department, project and time, in any order | For example "time › person" or "department › person › time"; "My tasks" offers project and time only |
+
+| Rule | Details |
+|---|---|
+| Main plan | A main plan (a plan at the top) heads its group with its own row, and the grouping happens inside it. Read by time or project it is the outermost level; read by person or department, the person or department comes first and the main plan below, for example "MICHAEL › 2026-2030 plan › OMPS development › 2026". Main plans and projects also appear under their own assignees; where a person has nothing else under them, they are a single row |
+| Picking a plan | A main plan can be picked on the left of the toolbar to see only it and what is under it; "All" by default |
+| Projects and period plans | Decided from the dates: a plan that is exactly one whole day, week, month, quarter, year or several whole years, and shorter than its parent, is a **period plan** (a slice of its parent's time); anything else is a **project** (for example as long as its parent, or 1 March – 30 November). A main plan of whole periods is a period plan |
+| Chosen by hand | When a plan is created or edited, the "Kind" line shows the system's choice; click the other one to change it, or "Back to automatic". A hand choice is kept; choosing what the system would choose keeps it automatic, so it follows later date changes |
+| Which period | Each plan sits in its own period: a whole year in that year, a whole month in that month; plans with uneven dates sit in the smallest period that holds them and show their dates. Plans longer than a year have no period of their own: they are listed directly under their main plan or project, before the years; no "several years" group is made up. A week across two months belongs to the month of its Thursday, as in the report statistics |
+| Order | Early to late: plans and groups on one level (periods, projects, main plans) are listed by their start date, the longer one first when they start on the same day; people and departments by name |
+| Time down to | Year, quarter, month, week, day. With "month", week and day plans are listed directly under their month |
+| Plans outside projects | When grouped by project, plans outside every project (such as the "2026 annual plan" itself) skip the project level and are listed by time directly under the main plan, after the projects |
+| Heading rows | Show the number of plans, the average completion and how many are overdue (ended, not finished); a project's heading shows the project plan's own assignees, dates and completion. Click a heading to fold or unfold it; "First level only" unfolds just the first level |
+| Filters | The bar keeps only the ways of reading, a "Filter" button, the search box, expand all / first level only and the new-plan button. Plan, period (this week, month, year, all), department, person, grouping order (custom), time down to and "Hide finished" are in the Filter dialog, applied with OK; "Reset" restores the defaults. The number on the button counts the changed settings, and a line next to it shows the current ones. Empty periods are not shown |
+| Remembered | The way, the grouping order, the finest level, the chosen plan and "Hide finished" are kept per person and page; the address carries them too (for example `?by=person&to=3&root=6`), so a copied link opens the same view |
+| What can be seen | Unchanged: the data scope decides (unit: all; department: its own; members: their own plans) |
 
 ### 9.5 Results review
 
@@ -2076,6 +2105,7 @@ A check against the design found that the "Workbench (shown by role)" in section
 
 Each design change made during development, listed by version from newest to oldest.
 
+- **v0.50 update:** Plans can be read by **structure, time, project, person** or a **custom** order (on "Plans & Results" and "My tasks"): however a plan was split, by project first or by year first, the system regroups by project path and period, and the plans do not change. Plans gain a "Kind": project or period plan, decided from the dates, or chosen by hand when a plan is created or edited. Each person's choice is remembered ([9.4.1](#plan-views)).
 - **v0.49 update:** Besides the weekdays, workdays now take **holidays and make-up workdays** (Settings) into account, and **leave** is handled: people apply in My affairs → My leave and the leader who reviews their results approves it in Review & statistics → Leave (or records it directly). No daily report is expected on holidays and days of leave, and reminders skip them; when a whole period is leave, its weekly to annual report is not expected either ([9.5.1](#perf-stats), [13.3](#remind)). A jump from a to-do or a notification to a list page always shows the "Showing" bar and flashes the row; the details open only when the record is not in the current list.
 - **v0.48 update:** The "Results review" menu item is renamed "Review & statistics" and gets a "Statistics" sub-page: per person, how assigned plans were executed and how many daily, weekly, monthly, quarterly and annual reports were due, submitted and missing, with percentages; every figure opens its list; filters for period, department and person; Excel export ([9.5.1](#perf-stats)).
 - **v0.47 update:** Any language can be disabled (including Simplified Chinese and the default language), but at least one enabled language must remain. When the default language is disabled, the system automatically makes the first enabled language in the language list the default language and says which one it switched to; for example, after adding and enabling Japanese and then disabling Simplified Chinese and English, Japanese becomes the default language. Simplified Chinese is the original text of all translations, so it cannot be deleted, only disabled; names created while it is disabled (fields, statistics pages, etc.) have text only in the enabled languages, and Simplified Chinese can be re-enabled only after these translations are filled in ([section 16](#i18n)).

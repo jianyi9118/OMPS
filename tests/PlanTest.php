@@ -235,4 +235,72 @@ class PlanTest extends TestCase
         $meta = $this->data($this->request('GET', '/api/v1/plans/meta'));
         $this->ok($meta['canAddTop'] && count($meta['candidates']) === 3, 'department head assigns his own people');
     }
+
+    /**
+     * Plan views (design §9.4.1): project or period plan from the dates, chosen by hand when wrong; the list
+     * carries the projects above each plan; each person's way of reading is remembered per page.
+     */
+    public function testKindsAndViews()
+    {
+        $cases = array(
+            array('2026-05-14', '2026-05-14', true), array('2026-05-11', '2026-05-17', true), array('2026-05-12', '2026-05-18', false), array('2026-05-01', '2026-05-31', true),
+            array('2026-04-01', '2026-06-30', true), array('2026-05-01', '2026-07-31', false), array('2026-07-01', '2026-12-31', false), array('2026-01-01', '2026-12-31', true),
+            array('2026-01-01', '2030-12-31', true), array('2026-03-01', '2026-11-30', false),
+        );
+        foreach ($cases as $c) {
+            $this->same($c[2], PlanService::aligned($c[0], $c[1]), 'aligned ' . $c[0] . ' – ' . $c[1]);
+        }
+        $this->login($this->f['uLead']['username']);
+        $me = array($this->f['lead']);
+        $root = $this->make(array('title' => '2026-2030计划', 'start' => '2026-01-01', 'end' => '2030-12-31', 'assignees' => $me));
+        // built project first, then years …
+        $omps = $this->make(array('title' => 'OMPS开发', 'parent_id' => $root, 'start' => '2026-01-01', 'end' => '2030-12-31', 'assignees' => $me));
+        $ompsY = $this->make(array('title' => 'OMPS 2026', 'parent_id' => $omps, 'start' => '2026-01-01', 'end' => '2026-12-31', 'assignees' => array($this->f['wang'], $this->f['chen'])));
+        $ompsM = $this->make(array('title' => '5 月', 'parent_id' => $ompsY, 'start' => '2026-05-01', 'end' => '2026-05-31', 'assignees' => array($this->f['wang'])));
+        // … or years first, then projects
+        $year = $this->make(array('title' => '2026 年度计划', 'parent_id' => $root, 'start' => '2026-01-01', 'end' => '2026-12-31', 'assignees' => $me));
+        $robot = $this->make(array('title' => '机器人开发', 'parent_id' => $year, 'start' => '2026-03-01', 'end' => '2026-11-30', 'assignees' => $me));
+        $robotQ = $this->make(array('title' => '第二季度', 'parent_id' => $robot, 'start' => '2026-04-01', 'end' => '2026-06-30', 'assignees' => array($this->f['chen'])));
+        $kind = function ($id) {
+            return DB::value('SELECT kind FROM plans WHERE id = ?', array($id));
+        };
+        foreach (array($root, $omps, $ompsY, $ompsM, $year, $robot, $robotQ) as $id) {
+            $this->same(null, $kind($id), 'automatic kinds are not stored');
+        }
+        $rows = array();
+        foreach ($this->data($this->request('GET', '/api/v1/plans', null, array('mode' => 'tree')))['rows'] as $r) {
+            $rows[$r['id']] = $r;
+        }
+        $kinds = array();
+        foreach (array($root, $omps, $ompsY, $ompsM, $year, $robot, $robotQ) as $id) {
+            $kinds[] = $rows[$id]['kind'];
+        }
+        $this->same(array('period', 'project', 'period', 'period', 'period', 'project', 'period'), $kinds, 'kinds from the dates');
+        $ids = function ($list) {
+            return array_map(function ($x) {
+                return $x['id'];
+            }, $list);
+        };
+        $this->same(array($omps), $ids($rows[$ompsM]['proj']), 'projects above, project first');
+        $this->same(array($robot), $ids($rows[$robotQ]['proj']), 'projects above, years first');
+        $this->same(array(), $rows[$year]['proj'], 'not in a project');
+        $this->same(2, count($rows[$ompsY]['assignee_depts']), 'departments of the assignees');
+        // a project that happens to be one whole quarter: chosen by hand, and kept
+        $pilot = $this->make(array('title' => '知识库试点', 'parent_id' => $year, 'start' => '2026-04-01', 'end' => '2026-06-30', 'kind' => 'project', 'assignees' => $me));
+        $this->same('project', $kind($pilot), 'the hand choice is stored');
+        $same = $this->make(array('title' => '第三季度', 'parent_id' => $year, 'start' => '2026-07-01', 'end' => '2026-09-30', 'kind' => 'period', 'assignees' => $me));
+        $this->same(null, $kind($same), 'choosing the automatic kind keeps it automatic');
+        $p = $this->data($this->request('GET', '/api/v1/plans/' . $pilot));
+        $this->ok($p['kind'] === 'project' && $p['kind_set'] && $p['kind_auto'] === 'period', 'details show the choice and the automatic kind');
+        $this->status(200, $this->request('PUT', '/api/v1/plans/' . $pilot, array('title' => '知识库试点', 'start' => '2026-04-01', 'end' => '2026-06-30', 'kind' => 'auto', 'version' => $p['version'])));
+        $this->same(null, $kind($pilot), 'back to automatic');
+        $this->status(422, $this->request('PUT', '/api/v1/plans/' . $pilot, array('title' => 'x', 'start' => '2026-04-01', 'end' => '2026-06-30', 'kind' => 'task')), 'unknown kind');
+        // the way of reading is remembered per page; "My tasks" is never grouped by person
+        $this->status(200, $this->request('PUT', '/api/v1/plans/view', array('mode' => 'tree', 'by' => 'custom', 'dims' => array('time', 'person', 'time', 'x'), 'to' => 3, 'root' => $root)));
+        $this->status(200, $this->request('PUT', '/api/v1/plans/view', array('mode' => 'mine', 'by' => 'person', 'dims' => array('person', 'project'), 'done' => true)));
+        $views = $this->data($this->request('GET', '/api/v1/plans/meta'))['views'];
+        $this->same(array('by' => 'custom', 'dims' => array('time', 'person'), 'to' => 3, 'root' => $root, 'done' => false), $views['tree']);
+        $this->same(array('by' => 'tree', 'dims' => array('project'), 'to' => 5, 'root' => 0, 'done' => true), $views['mine']);
+        $this->status(422, $this->request('PUT', '/api/v1/plans/view', array('mode' => 'tree', 'by' => 'all')), 'unknown view');
+    }
 }

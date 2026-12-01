@@ -55,6 +55,57 @@ class PlanService
         return 'long';
     }
 
+    /** Dates that are exactly one whole calendar period: a day, an ISO week, a month, a quarter, a year or whole years. */
+    public static function aligned($start, $end)
+    {
+        if ($start === $end) {
+            return true;
+        }
+        if ((int) date('N', strtotime($start)) === 1 && self::days($start, $end) === 6) {
+            return true;
+        }
+        if (substr($start, 8) !== '01' || $end !== date('Y-m-t', strtotime($end))) {
+            return false;
+        }
+        $ms = (int) substr($start, 5, 2);
+        $me = (int) substr($end, 5, 2);
+        if (substr($start, 0, 4) === substr($end, 0, 4) && ($ms === $me || ($ms % 3 === 1 && $me === $ms + 2))) {
+            return true;
+        }
+        return $ms === 1 && $me === 12;
+    }
+
+    private static function days($start, $end)
+    {
+        return (int) round((strtotime($end) - strtotime($start)) / 86400);
+    }
+
+    const KINDS = array('project', 'period');
+
+    /**
+     * Project or period plan, decided from the dates (design §9.4.1): a period plan covers exactly one whole
+     * calendar period (day, week, month, quarter, year, whole years) and is shorter than its parent, so it
+     * cuts the parent into a slice of time. Everything else is a project: a piece of work of its own, such as
+     * a plan as long as its parent or one from 1 March to 30 November. A main plan of whole periods is a
+     * period plan. People may choose the other kind by hand (plans.kind); NULL there means "automatic".
+     */
+    public static function kindAuto($start, $end, ?array $parent = null)
+    {
+        if (!self::aligned($start, $end)) {
+            return 'project';
+        }
+        if ($parent === null) {
+            return 'period';
+        }
+        return self::days($start, $end) < self::days((string) $parent['start_date'], (string) $parent['end_date']) ? 'period' : 'project';
+    }
+
+    /** The kind to store: NULL while it matches the automatic one (then it follows the dates). */
+    private static function kindToStore($chosen, $auto)
+    {
+        return in_array($chosen, self::KINDS, true) && $chosen !== $auto ? $chosen : null;
+    }
+
     // ---------- context of the current user ----------
 
     private static function ctx($user)
@@ -164,16 +215,23 @@ class PlanService
         foreach ($q->get() as $r) {
             $r['assignees'] = array();
             $r['assignee_names'] = array();
+            $r['assignee_depts'] = array();
             $plans[(int) $r['id']] = $r;
         }
         if ($plans) {
-            $rows = DB::table('plan_assignments a')->join('personnel_profiles pp', 'pp.id', '=', 'a.person_id')
-                ->select(array('a.plan_id', 'a.person_id', 'pp.name'))->whereIn('a.plan_id', array_keys($plans))->orderBy('a.id')->get();
+            $rows = DB::table('plan_assignments a')->join('personnel_profiles pp', 'pp.id', '=', 'a.person_id')->leftJoin('departments dd', 'dd.id', '=', 'pp.dept_id')
+                ->select(array('a.plan_id', 'a.person_id', 'pp.name', 'dd.name as dept_name'))->whereIn('a.plan_id', array_keys($plans))->orderBy('a.id')->get();
             foreach ($rows as $a) {
                 $pid = (int) $a['plan_id'];
                 $plans[$pid]['assignees'][] = (int) $a['person_id'];
                 $plans[$pid]['assignee_names'][] = (string) $a['name'];
+                $plans[$pid]['assignee_depts'][] = str_or_empty($a['dept_name']);
             }
+        }
+        foreach ($plans as $id => $p) {
+            $par = $p['parent_id'] !== null && isset($plans[(int) $p['parent_id']]) ? $plans[(int) $p['parent_id']] : null;
+            $plans[$id]['kind_auto'] = self::kindAuto((string) $p['start_date'], (string) $p['end_date'], $par);
+            $plans[$id]['kind_eff'] = $p['kind'] !== null ? (string) $p['kind'] : $plans[$id]['kind_auto'];
         }
         return $plans;
     }
@@ -294,6 +352,9 @@ class PlanService
             'tl_mode' => (string) $p['time_label_mode'], 'tl_text' => str_or_empty($p['time_label_text']), 'weight' => (float) $p['local_weight'],
             'priority' => str_or_empty($p['priority']), 'status' => (string) $p['status'], 'owner' => str_or_empty($p['owner_name']),
             'owner_person_id' => int_or_null($p['owner_person_id']), 'assignees' => $p['assignees'], 'assignee_names' => $p['assignee_names'],
+            'assignee_depts' => isset($p['assignee_depts']) ? $p['assignee_depts'] : array(),
+            'kind' => isset($p['kind_eff']) ? $p['kind_eff'] : 'project', 'kind_auto' => isset($p['kind_auto']) ? $p['kind_auto'] : 'project',
+            'kind_set' => isset($p['kind']) && $p['kind'] !== null,
             'context' => $context, 'caps' => $context ? array('add' => array(), 'edit' => false, 'del' => false, 'assign' => false) : self::caps($user, $p, $p['assignees']),
         );
     }
@@ -411,6 +472,7 @@ class PlanService
                 }
                 $row = self::present($plans[$id], $user, $depth, $s !== true);
                 $row['has_children'] = !empty($kids[$id]);
+                $row['proj'] = self::projectsAbove($plans, $id);
                 $out[] = $row;
                 $walk($id, $depth + 1);
             }
@@ -420,6 +482,60 @@ class PlanService
             $out = \Omps\Modules\Performance\Services\PerformanceService::decorate($user, $out, $plans);
         }
         return array('rows' => $out, 'ranges' => $ranges, 'today' => date('Y-m-d'));
+    }
+
+    /** Project plans above a plan, top first (for the views by project): [{id, title}]. */
+    private static function projectsAbove(array $plans, $id)
+    {
+        $out = array();
+        $q = $plans[$id];
+        while ($q['parent_id'] !== null && isset($plans[(int) $q['parent_id']])) {
+            $q = $plans[(int) $q['parent_id']];
+            if ($q['kind_eff'] === 'project') {
+                array_unshift($out, array('id' => (int) $q['id'], 'title' => (string) $q['title']));
+            }
+        }
+        return $out;
+    }
+
+    // ---------- views (design §9.4.1): each person's last choice per page ----------
+
+    const VIEW_BY = array('tree', 'time', 'project', 'person', 'custom');
+    const VIEW_DIMS = array('person', 'dept', 'project', 'time');
+
+    private static function views($userId)
+    {
+        $out = array('tree' => null, 'mine' => null);
+        foreach (DB::table('user_prefs')->where('user_id', (int) $userId)->whereIn('pkey', array('plan_view_tree', 'plan_view_mine'))->get() as $r) {
+            $v = json_decode((string) $r['pvalue'], true);
+            $out[substr((string) $r['pkey'], 10)] = is_array($v) ? $v : null;
+        }
+        return $out;
+    }
+
+    /** Remember how a page was last viewed: the way, the grouping order, the finest time level, the plan, hide finished. */
+    public static function saveView(Request $req, array $in)
+    {
+        $v = Validator::check($in, array('mode' => 'required|in:tree,mine', 'by' => 'required|in:' . implode(',', self::VIEW_BY), 'dims' => 'nullable|array',
+            'to' => 'nullable|int|min:1|max:5', 'root' => 'nullable|int|min:0', 'done' => 'nullable|bool'));
+        $mine = $v['mode'] === 'mine';
+        $dims = array();
+        foreach (isset($v['dims']) && is_array($v['dims']) ? $v['dims'] : array() as $d) {
+            // "My tasks" holds one's own plans only: no grouping by person or department there
+            if (is_string($d) && in_array($d, self::VIEW_DIMS, true) && !in_array($d, $dims, true) && (!$mine || in_array($d, array('project', 'time'), true))) {
+                $dims[] = $d;
+            }
+        }
+        $by = $mine && $v['by'] === 'person' ? 'tree' : $v['by'];
+        $val = json_encode(array('by' => $by, 'dims' => $dims, 'to' => isset($v['to']) ? (int) $v['to'] : 5, 'root' => isset($v['root']) ? (int) $v['root'] : 0,
+            'done' => !empty($v['done'])));
+        $key = 'plan_view_' . $v['mode'];
+        $uid = $req->userId();
+        DB::transaction(function () use ($uid, $key, $val) {
+            DB::table('user_prefs')->where('user_id', $uid)->where('pkey', $key)->delete();
+            DB::table('user_prefs')->insert(array('user_id' => $uid, 'pkey' => $key, 'pvalue' => $val));
+        });
+        return array('ok' => true);
     }
 
     // ---------- details ----------
@@ -507,6 +623,7 @@ class PlanService
             'canAddTop' => $c['assign'] && $c['add'], 'topLevels' => self::LEVELS, 'wide' => $c['wide'], 'manager' => $c['assign'],
             'mainDepts' => $depts, 'filterDepts' => $all, 'candidates' => self::candidates($req->user), 'me' => $c['person'],
             'ranges' => self::ranges(), 'today' => date('Y-m-d'), 'custom' => \Omps\Engines\CustomFields::defs('plan'),
+            'views' => self::views($req->userId()),
         );
     }
 
@@ -519,6 +636,7 @@ class PlanService
             'tl_mode' => 'nullable|in:' . implode(',', self::TL_MODES), 'tl_text' => 'nullable|string|max:20',
             'weight' => array('nullable', 'string', 'regex:/^\d{1,3}(\.\d{1,2})?$/'), 'priority' => 'nullable|in:high,medium,low',
             'goal' => 'nullable|string|max:5000', 'content' => 'nullable|string|max:5000', 'assignees' => 'nullable|array',
+            'kind' => 'nullable|in:auto,project,period',
         );
         if ($creating) {
             $rules['parent_id'] = 'nullable|int';
@@ -648,10 +766,11 @@ class PlanService
         } else {
             $weight = 100;
         }
+        $kind = self::kindToStore(isset($v['kind']) ? $v['kind'] : null, self::kindAuto($v['start'], $v['end'], $parent));
         $uid = $req->userId();
-        $id = DB::transaction(function () use ($v, $parent, $dept, $assignees, $weight, $c, $uid, $cfValues) {
+        $id = DB::transaction(function () use ($v, $parent, $dept, $assignees, $weight, $c, $uid, $cfValues, $kind) {
             $id = DB::table('plans')->insert(array(
-                'org_id' => (int) config('app.org_id', 1), 'parent_id' => $parent ? (int) $parent['id'] : null, 'dept_id' => $dept, 'level' => $v['level'],
+                'org_id' => (int) config('app.org_id', 1), 'parent_id' => $parent ? (int) $parent['id'] : null, 'dept_id' => $dept, 'level' => $v['level'], 'kind' => $kind,
                 'period_key' => self::periodKey($v['level'], $v['start'], $v['end']), 'code' => self::newCode(), 'title' => $v['title'],
                 'goal' => isset($v['goal']) ? $v['goal'] : null, 'content' => isset($v['content']) ? $v['content'] : null,
                 'start_date' => $v['start'], 'end_date' => $v['end'], 'time_label_mode' => $v['tl_mode'], 'time_label_text' => $v['tl_text'],
@@ -669,7 +788,7 @@ class PlanService
             return $id;
         });
         Audit::change($req, 'plan', 'plan_created', 'plan', $id, $v['title'], null, array('level' => $v['level'], 'parent' => $parent ? $parent['title'] : null,
-            'start' => $v['start'], 'end' => $v['end'], 'weight' => $weight, 'assignees' => self::names($assignees)));
+            'start' => $v['start'], 'end' => $v['end'], 'weight' => $weight, 'assignees' => self::names($assignees), 'kind' => $kind === null ? 'auto' : $kind));
         return array('id' => $id, 'warnings' => self::warnings($id));
     }
 
@@ -680,7 +799,7 @@ class PlanService
 
     public static function update(Request $req, $id, array $in)
     {
-        list($p) = self::find($req, $id);
+        list($p, $all) = self::find($req, $id);
         $caps = self::caps($req->user, $p, $p['assignees']);
         if (!$caps['edit']) {
             throw HttpException::forbidden();
@@ -697,6 +816,10 @@ class PlanService
             'goal' => isset($v['goal']) ? $v['goal'] : null, 'content' => isset($v['content']) ? $v['content'] : null, 'updated_at' => now(), 'updated_by' => $req->userId());
         if ($p['parent_id'] !== null && isset($v['weight']) && $v['weight'] !== null && $v['weight'] !== '') {
             $upd['local_weight'] = (float) $v['weight'];
+        }
+        if (isset($v['kind']) && $v['kind'] !== null) {
+            $par = $p['parent_id'] !== null && isset($all[(int) $p['parent_id']]) ? $all[(int) $p['parent_id']] : null;
+            $upd['kind'] = self::kindToStore($v['kind'], self::kindAuto($v['start'], $v['end'], $par));
         }
         $newAssignees = null;
         if ($caps['assign'] && isset($in['assignees']) && is_array($in['assignees'])) {
@@ -734,10 +857,12 @@ class PlanService
             }
         }
         $before = array('title' => $p['title'], 'start' => $p['start_date'], 'end' => $p['end_date'], 'tl_mode' => $p['time_label_mode'], 'tl_text' => $p['time_label_text'],
-            'weight' => (string) (float) $p['local_weight'], 'goal' => $p['goal'], 'content' => $p['content'], 'priority' => $p['priority'], 'assignees' => implode(',', self::names($p['assignees'])));
+            'weight' => (string) (float) $p['local_weight'], 'goal' => $p['goal'], 'content' => $p['content'], 'priority' => $p['priority'], 'assignees' => implode(',', self::names($p['assignees'])),
+            'kind' => $p['kind'] === null ? 'auto' : (string) $p['kind']);
         $after = array('title' => $upd['title'], 'start' => $upd['start_date'], 'end' => $upd['end_date'], 'tl_mode' => $upd['time_label_mode'], 'tl_text' => $upd['time_label_text'],
             'weight' => isset($upd['local_weight']) ? (string) (float) $upd['local_weight'] : $before['weight'], 'goal' => $upd['goal'], 'content' => $upd['content'],
-            'priority' => $upd['priority'], 'assignees' => $newAssignees !== null ? implode(',', self::names($newAssignees)) : $before['assignees']);
+            'priority' => $upd['priority'], 'assignees' => $newAssignees !== null ? implode(',', self::names($newAssignees)) : $before['assignees'],
+            'kind' => array_key_exists('kind', $upd) ? ($upd['kind'] === null ? 'auto' : $upd['kind']) : $before['kind']);
         list($b, $a) = Audit::diff($before, $after);
         list($cb, $ca) = \Omps\Engines\CustomFields::diff('plan', $cfBefore, $cfValues);
         if ($a || $ca) {

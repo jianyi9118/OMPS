@@ -10,13 +10,13 @@ class PlanController extends Controller
     public function minePage(Request $req)
     {
         // members land here instead of a workbench, so 报修 is offered here too
-        $scripts = class_exists('Omps\\Modules\\Device\\Services\\RepairService') ? array('device', 'plan', 'perf', 'plans') : array('plan', 'perf', 'plans');
+        $scripts = class_exists('Omps\\Modules\\Device\\Services\\RepairService') ? array('device', 'plan', 'perf', 'planview', 'plans') : array('plan', 'perf', 'planview', 'plans');
         return $this->renderPage($req, 'Plan::plans', 'menu.plan_mine', array('mode' => 'mine'), $scripts);
     }
 
     public function treePage(Request $req)
     {
-        return $this->renderPage($req, 'Plan::plans', 'menu.plan_tree', array('mode' => 'tree'), array('plan', 'perf', 'plans'));
+        return $this->renderPage($req, 'Plan::plans', 'menu.plan_tree', array('mode' => 'tree'), array('plan', 'perf', 'planview', 'plans'));
     }
 
     public function meta(Request $req)
@@ -28,6 +28,11 @@ class PlanController extends Controller
     {
         $mode = $req->str('mode') === 'tree' ? 'tree' : 'mine';
         return PlanService::tree($req, $mode, array('per' => $req->str('per'), 'dept_id' => $req->int('dept_id'), 'person_id' => $req->int('person_id'), 'kw' => $req->str('kw')));
+    }
+
+    public function saveView(Request $req)
+    {
+        return PlanService::saveView($req, $req->body);
     }
 
     public function show(Request $req)

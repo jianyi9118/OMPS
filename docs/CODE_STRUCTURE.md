@@ -138,7 +138,7 @@ app/Modules/Device/
 | System | 工作台、用户、角色权限、菜单、多语言、日志、备份与清理、系统设置 | `UserService`、`RoleService`、`MenuService`、`LanguageService`、`I18nService`、`BackupService`、`WorkbenchService` | `home.js`、`users.js`、`roles.js`、`menus.js`、`i18n.js`、`logs.js`、`backup.js`、`settings.js` |
 | Organization | 部门、人员列表、调动、待审核资料 | `DeptService`、`StaffService` | `depts.js`、`staff.js` |
 | Personnel | 人员档案详情、本人资料、家属、导入导出 | `PersonnelService`、`ChangeRequests`、`FamilyService`、`ImportExport`、`Fields` | `person.js`、`profile.js`、`family.js` |
-| Plan | 计划树、我的任务、时间显示 | `PlanService`、`PlanLabel` | `plans.js`、`plan.js` |
+| Plan | 计划树、我的任务、时间显示 | `PlanService`、`PlanLabel` | `plans.js`、`plan.js`、`planview.js`（阅览方式） |
 | Performance | 写业绩、业绩审核、完成度汇总、执行统计 | `PerformanceService`、`PerfStatsService`、`LeaveService`（请假） | `perf.js`、`review.js`、`perfstats.js`、`leaves.js`、`leave.js`（我的请假） |
 | Report | 综合报告 | `ReportService` | `reports.js` |
 | Affairs | 待办（含已处理）、下发事项、记事本、通知、提醒规则与定时提醒 | `TodoService`、`IssueService`、`NoteService`、`NotificationService`、`RuleService`、`Scheduler`、`ReminderCalc` | `todo.js`、`issues.js`、`notes.js`、`notify.js`、`rules.js` |

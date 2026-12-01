@@ -146,7 +146,7 @@ app/Modules/Device/
 | System | Workbench, users, roles, menus, languages, logs, backup and clean-up, settings | `UserService`, `RoleService`, `MenuService`, `LanguageService`, `I18nService`, `BackupService`, `WorkbenchService` | `home.js`, `users.js`, `roles.js`, `menus.js`, `i18n.js`, `logs.js`, `backup.js`, `settings.js` |
 | Organization | Departments, staff list, transfers, profile changes to review | `DeptService`, `StaffService` | `depts.js`, `staff.js` |
 | Personnel | Personnel record, own profile, family, import / export | `PersonnelService`, `ChangeRequests`, `FamilyService`, `ImportExport`, `Fields` | `person.js`, `profile.js`, `family.js` |
-| Plan | Plan tree, my tasks, time labels | `PlanService`, `PlanLabel` | `plans.js`, `plan.js` |
+| Plan | Plan tree, my tasks, time labels | `PlanService`, `PlanLabel` | `plans.js`, `plan.js`, `planview.js` (ways of reading) |
 | Performance | Writing results, review, completion roll-up, execution statistics | `PerformanceService`, `PerfStatsService`, `LeaveService` (leave) | `perf.js`, `review.js`, `perfstats.js`, `leaves.js`, `leave.js` (my leave) |
 | Report | Comprehensive reports | `ReportService` | `reports.js` |
 | Affairs | To-dos (and handled items), issued items, notebook, notifications, reminder rules and the scheduler | `TodoService`, `IssueService`, `NoteService`, `NotificationService`, `RuleService`, `Scheduler`, `ReminderCalc` | `todo.js`, `issues.js`, `notes.js`, `notify.js`, `rules.js` |

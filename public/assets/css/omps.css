@@ -628,3 +628,31 @@ code.ph{font-family:var(--mono);font-size:12px;background:var(--panel-2);border:
 /* 系统设置 → 节假日与调休 */
 .hol-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 .hol-bar .sp{flex:1}
+/* plan views (design §9.4.1): view switch, group headings */
+.pv-sum{font-size:12.5px;flex:0 1 auto;min-width:0;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:default}
+#pl_bar input[type="search"]{width:160px}
+.btn.pv-on{border-color:var(--primary-line);color:var(--primary)}
+.pv-n{display:inline-block;min-width:16px;padding:0 4px;border-radius:8px;background:var(--primary);color:var(--on-primary);font-size:11px;line-height:16px;text-align:center;font-weight:500}
+.pv-dlg{display:grid;gap:12px}
+.pv-dlg .fld>label{display:block;margin-bottom:4px;color:var(--text-2)}
+.pv-dlg select{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:3px;padding:4px 8px}
+.modal .m-f .pv-reset{margin-right:auto}
+.pv{display:grid;gap:8px}
+.pv:empty{display:none}
+.pv-order .chip{font-size:13px;line-height:24px}
+.pv-order .chip.on button{color:inherit}
+.pv-order .chip button{padding:0 4px;font-size:14px}
+.pv-order .chip button[disabled]{opacity:.35;cursor:default}
+.pv-chk{display:inline-flex;gap:5px;align-items:center;white-space:nowrap;color:var(--text-2)}
+.bar .pv-chk input{width:auto;margin:0}
+.pv-how{font-size:12.5px}
+.pv-c{display:flex;gap:6px;align-items:center}
+.pv-c>*{flex:none}.pv-c>.lk,.pv-c>.pv-crumb{flex:0 1 auto;min-width:0}
+.pv-tog{width:14px;flex:none;color:var(--muted)}
+.pv-gt{font-weight:500}
+.pv-crumb{font-size:12px}
+.pv-late{color:var(--bad);font-size:12.5px}
+.tbl tbody tr.pv-g{cursor:pointer}
+.tbl tbody tr.pv-g>td{background:color-mix(in srgb,var(--panel-2) 60%,var(--panel))}
+.tbl tbody tr.pv-g.pv-d0>td{background:var(--panel-2)}
+.tbl tbody tr.pv-g.fhl>td{background:var(--warn-soft)}
