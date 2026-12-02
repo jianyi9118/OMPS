@@ -297,6 +297,14 @@ class ReportService
         return array($v['start'], $v['end'], $plans, $people);
     }
 
+    /** Build the report for a look only: nothing is stored; "Save" then calls generate() with the same conditions. */
+    public static function preview(Request $req, array $in)
+    {
+        list($start, $end, $plans, $people) = self::checkConditions($req->user, $in);
+        return array('kind' => 'gen', 'title' => self::defaultTitle($start, $end), 'start' => $start, 'end' => $end, 'as_of' => now(),
+            'intro' => '', 'outro' => '', 'content' => self::build($req->user, $start, $end, $plans, $people));
+    }
+
     public static function generate(Request $req, array $in)
     {
         list($start, $end, $plans, $people) = self::checkConditions($req->user, $in);

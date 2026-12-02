@@ -174,7 +174,6 @@
   "custom.tab.theme": "Theme",
   "custom.tab.banner": "Login pictures",
   "theme.switch": "Light / dark",
-  "theme.mode.auto": "Follow the computer",
   "theme.mode.light": "Light",
   "theme.mode.dark": "Dark",
   "theme.primary": "Main colour",
@@ -205,5 +204,7 @@
   "banner.enabled": "Enabled",
   "banner.caption": "Caption (optional)",
   "banner.empty": "No login pictures; the login page uses the default look",
-  "banner.removed_hint": "Removed when you save"
+  "banner.removed_hint": "Removed when you save",
+  "theme.to_dark": "Switch to dark",
+  "theme.to_light": "Switch to light"
 }

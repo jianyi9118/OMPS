@@ -139,9 +139,9 @@ app/Modules/Device/
 | Organization | 部门、人员列表、调动、待审核资料 | `DeptService`、`StaffService` | `depts.js`、`staff.js` |
 | Personnel | 人员档案详情、本人资料、家属、导入导出 | `PersonnelService`、`ChangeRequests`、`FamilyService`、`ImportExport`、`Fields` | `person.js`、`profile.js`、`family.js` |
 | Plan | 计划树、我的任务、时间显示 | `PlanService`、`PlanLabel` | `plans.js`、`plan.js`、`planview.js`（阅览方式） |
-| Performance | 写业绩、业绩审核、完成度汇总、执行统计 | `PerformanceService`、`PerfStatsService`、`LeaveService`（请假） | `perf.js`、`review.js`、`perfstats.js`、`leaves.js`、`leave.js`（我的请假） |
+| Performance | 写业绩、业绩审核、完成度汇总、执行统计 | `PerformanceService`、`PerfStatsService`、`LeaveService`（请假） | `perf.js`、`review.js`、`perfstats.js`、`leaves.js` + `leavemgr.js`（组织与人员管理 → 请假管理）、`leave.js`（我的请假） |
 | Report | 综合报告 | `ReportService` | `reports.js` |
-| Affairs | 待办（含已处理）、下发事项、记事本、通知、提醒规则与定时提醒 | `TodoService`、`IssueService`、`NoteService`、`NotificationService`、`RuleService`、`Scheduler`、`ReminderCalc` | `todo.js`、`issues.js`、`notes.js`、`notify.js`、`rules.js` |
+| Affairs | 待办与通知（待处理 · 通知 · 已处理，铃铛）、工作事项（写、上报、下发、转发）、提醒规则与定时提醒 | `TodoService`、`IssueService`、`NotificationService`、`RuleService`、`Scheduler`、`ReminderCalc` | `inbox.js`、`issues.js`、`rules.js` |
 | Device | 设备档案、使用与监测、故障与维修、采集客户端接口 | `DeviceService`、`DeviceImport`、`CollectorService`、`RepairService` | `devices.js`、`device.js`（公共部分）、`monitor.js`、`repair.js` |
 | Custom | 自定义字段、主题与 Logo、Word 模板 | `FieldService`、`ThemeService`、`DocTemplateService` | `custom.js` |
 | Stats | 人员统计、部门统计、自定义统计页 | `StatService`、`StatEngine` | `stats.js`、`charts.js` |

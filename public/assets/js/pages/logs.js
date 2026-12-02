@@ -3,7 +3,7 @@
   "use strict";
   var O = window.OMPS, t = O.t;
   var view = document.getElementById("view");
-  var state = { type: "operation", page: 1, module: "", result: "" };
+  var state = O.keep("logs", { type: "operation", page: 1, module: "", result: "" });
 
   view.innerHTML = '<div class="subnav" style="border:1px solid var(--line);border-radius:4px" id="lg_tabs">' +
     ["operation", "audit", "login"].map(function (k) { return '<button type="button" data-tab="' + k + '">' + O.esc(t("log.tab." + k)) + "</button>"; }).join("") + "</div>" +
@@ -23,6 +23,7 @@
   resultSel.innerHTML = '<option value="">' + O.esc(t("log.all_results")) + "</option>" + ["success", "fail", "locked", "disabled", "ip_blocked", "logout"].map(function (k) {
     return '<option value="' + k + '">' + O.esc(t("log.login." + k)) + "</option>";
   }).join("");
+  resultSel.value = state.result;
 
   function json(v) {
     if (v === null || v === undefined) return "";

@@ -7,8 +7,9 @@
   var O = window.OMPS, t = O.t;
   var view = document.getElementById("view");
   var META = null;
-  var st = { tab: "list", page: 1 };
+  var st = O.keep("reports", { tab: "list", page: 1 });
   var gen = { start: "", end: "", quick: "year", allTasks: true, tasks: {}, allPeople: true, people: {} };
+  var shown = null; // conditions of the preview on the right: "Save" stores exactly that report
 
   function tabs() {
     return '<div class="subnav" style="border:1px solid var(--line);border-radius:4px;margin-bottom:12px" id="rp_tabs">' +
@@ -71,8 +72,7 @@
       }));
       card.appendChild(O.pager(res, function (p) { st.page = p; loadList(); }));
       if (filtered && !res.rows.length && res.all) card.insertAdjacentHTML("beforeend", '<div class="card-b"><button type="button" class="btn" id="rl_all">' + O.esc(t("report.show_all")) + "</button></div>");
-      card.insertAdjacentHTML("beforeend", O.legend([["eye", t("report.preview")], ["upload", t("report.upload")], ["edit", t("common.edit")], ["trash", t("common.delete")]]) +
-        '<div class="card-b muted" style="font-size:12.5px;padding-top:0">' + O.esc(t("report.list_hint")) + "</div>");
+      card.insertAdjacentHTML("beforeend", O.legend([["eye", t("report.preview")], ["upload", t("report.upload")], ["edit", t("common.edit")], ["trash", t("common.delete")]]));
       card.onclick = function (e) {
         var op = e.target.closest ? e.target.closest("[data-open]") : null;
         if (op) preview(+op.getAttribute("data-open"));
@@ -90,11 +90,15 @@
 
   function genPage() {
     if (!gen.start) setQuick("year");
-    view.innerHTML = tabs() + '<div class="split" style="grid-template-columns:340px minmax(0,1fr)"><div class="card rcfg"><div class="card-h">' + O.esc(t("report.cond")) + '</div><div class="card-b" id="rg_cfg" style="display:grid;gap:14px"></div></div>' +
-      '<div class="card"><div class="card-b muted" id="rg_help"></div></div></div>';
+    // left: the conditions; right: the report as it would be saved
+    view.innerHTML = tabs() + '<div class="split rg-split"><div class="card rcfg"><div class="card-h">' + O.esc(t("report.cond")) + '</div><div class="card-b" id="rg_cfg" style="display:grid;gap:14px"></div></div>' +
+      '<div class="card"><div class="rtool"><b>' + O.esc(t("report.preview_title")) + '</b><span class="sp"></span>' +
+      '<button type="button" class="btn pri" id="rg_save" disabled>' + O.icon("check", 14) + " " + O.esc(t("common.save")) + "</button></div>" +
+      '<div class="paperwrap"><div class="paper" id="rg_paper"></div></div></div></div>';
     bindTabs();
-    document.getElementById("rg_help").innerHTML = "<p>" + O.esc(t("report.gen_help1")) + "</p><p>" + O.esc(t("report.gen_help2")) + "</p><p>" + O.esc(t("report.gen_help3")) + "</p>";
+    document.getElementById("rg_save").addEventListener("click", function () { save(this); });
     drawCfg();
+    generate(document.getElementById("rg_go"));
   }
 
   function drawCfg() {
@@ -154,14 +158,22 @@
     };
   }
 
+  /* 生成报告: build it and show it on the right; nothing is stored until 保存 */
   function generate(btn) {
     var body = { start: gen.start, end: gen.end };
     if (!gen.allTasks) body.plan_ids = Object.keys(gen.tasks).map(Number);
     if (!gen.allPeople && !META.fixed_person) body.person_ids = Object.keys(gen.people).map(Number);
+    ["end", "plan_ids", "person_ids"].forEach(function (k) { var el = document.getElementById("rg_err_" + k); if (el) el.textContent = ""; });
+    var paper = document.getElementById("rg_paper"), saveBtn = document.getElementById("rg_save");
     btn.disabled = true;
-    O.api("POST", "/api/v1/reports/generate", body).then(function (r) {
-      O.status(t("report.generated"));
-      preview(r.id);
+    saveBtn.disabled = true;
+    shown = null;
+    O.api("POST", "/api/v1/reports/preview", body).then(function (d) {
+      btn.disabled = false;
+      if (!document.getElementById("rg_paper")) return;
+      shown = body;
+      paper.innerHTML = paperHtml(d);
+      saveBtn.disabled = false;
     }, function (err) {
       btn.disabled = false;
       if (err && err.fields) {
@@ -171,6 +183,16 @@
       }
       O.failed(err);
     });
+  }
+
+  /* 保存: store the report shown on the right (same conditions; the data are read again at this moment) */
+  function save(btn) {
+    if (!shown) return;
+    btn.disabled = true;
+    O.api("POST", "/api/v1/reports/generate", shown).then(function (r) {
+      O.status(t("report.saved_to_list"));
+      preview(r.id);
+    }, function (err) { btn.disabled = false; O.failed(err); });
   }
 
   /* ---------- paper ---------- */
@@ -204,7 +226,7 @@
       if (!s.own.length && !s.children.length) h += '<p class="muted">' + O.esc(t("report.no_results")) + "</p>";
     });
     if (d.outro) h += '<div class="rtxt">' + para(d.outro) + "</div>";
-    h += '<div class="pfoot"><span>' + O.esc(t("report.as_of", { time: d.as_of })) + "</span><span>v" + d.version + "</span></div>";
+    h += '<div class="pfoot"><span>' + O.esc(t("report.as_of", { time: d.as_of })) + "</span><span>" + (d.version ? "v" + d.version : "") + "</span></div>";
     return h;
   }
 

@@ -7,7 +7,7 @@ use Omps\Modules\Affairs\Services\ReminderCalc;
 use Omps\Modules\Affairs\Services\Scheduler;
 
 /**
- * Phase 5: notifications, to-dos, notebook, issued items, reminder engine and rules, preferences.
+ * Phase 5: notifications, to-dos, 工作事项 (report up, send down, forward), reminder engine and rules, preferences.
  */
 class AffairsTest extends TestCase
 {
@@ -52,82 +52,110 @@ class AffairsTest extends TestCase
         return array('path' => $p, 'name' => $name);
     }
 
-    public function testNotebook()
+    /** A draft of the signed-in user, with optional files; returns its id. */
+    private function draft($title, $body = '', array $files = array())
+    {
+        $r = $this->request('POST', '/api/v1/issues', array('title' => $title, 'body' => $body));
+        $this->status(200, $r, 'draft ' . $title);
+        $id = $this->data($r)['id'];
+        if ($files) {
+            $this->status(200, $this->upload('/api/v1/issues/' . $id . '/files', $files), 'attach to ' . $title);
+        }
+        return $id;
+    }
+
+    public function testWorkItemsReportUp()
     {
         $f = $this->f;
         $this->login($f['uWang']['username']);
-        $meta = $this->data($this->request('GET', '/api/v1/notes/meta'));
+        $meta = $this->data($this->request('GET', '/api/v1/issues/meta'));
         $this->same('李建国', $meta['superior']['name'], 'member reports to the head of the department above the group');
-        $this->same(false, $meta['inbox'], 'members have no received notes yet');
-        $this->status(422, $this->request('POST', '/api/v1/notes', array('title' => '')), 'title required');
-        $id = $this->data($this->request('POST', '/api/v1/notes', array('title' => '联调问题记录', 'body' => '秘密正文：汇总接口跨周重复计算')))['id'];
-        $this->status(200, $this->request('PUT', '/api/v1/notes/' . $id, array('title' => '联调问题记录', 'body' => '秘密正文：已定位到周编号算法', 'version' => 1)));
-        $this->status(409, $this->request('PUT', '/api/v1/notes/' . $id, array('title' => 'x', 'version' => 1)), 'stale version');
+        $this->same(false, $meta['can_send']);
+        $this->status(422, $this->request('POST', '/api/v1/issues', array('title' => '')), 'title required');
+        $id = $this->draft('联调问题记录', '秘密正文：汇总接口跨周重复计算');
+        $this->status(200, $this->request('PUT', '/api/v1/issues/' . $id, array('title' => '联调问题记录', 'body' => '秘密正文：已定位到周编号算法', 'version' => 1)));
+        $this->status(409, $this->request('PUT', '/api/v1/issues/' . $id, array('title' => 'x', 'version' => 1)), 'stale version');
 
-        // private: nobody else can read it, not even the head or the unit head
+        // a draft takes files and lets them go
+        $r = $this->data($this->upload('/api/v1/issues/' . $id . '/files', array($this->tmpFile('截图说明.txt', 'x'))));
+        $this->same(1, count($r['files']));
+        $r = $this->data($this->request('DELETE', '/api/v1/issues/' . $id . '/files/' . $r['files'][0]['relation_id']));
+        $this->same(0, count($r['files']));
+
+        // a draft is private: nobody else can read it, not even the head or the unit head
         foreach (array('uLead', 'uUnit', 'uChen') as $who) {
             $this->login($f[$who]['username']);
-            $this->status(404, $this->request('GET', '/api/v1/notes/' . $id), $who . ' cannot read a private note');
-            $this->same(0, count($this->data($this->request('GET', '/api/v1/notes', null, array('box' => 'inbox')))['rows']));
+            $this->status(404, $this->request('GET', '/api/v1/issues/' . $id), $who . ' cannot read a draft');
+            $this->same(0, count($this->data($this->request('GET', '/api/v1/issues', null, array('box' => 'in', 'filter' => 'all')))['rows']));
         }
 
-        // submit → locked, the head is told; withdraw before reading retracts the message
+        // report → locked, the head is told; withdrawn before it is opened it is a draft again and the message goes
         $this->login($f['uWang']['username']);
-        $r = $this->data($this->request('POST', '/api/v1/notes/' . $id . '/submit'));
+        $r = $this->data($this->request('POST', '/api/v1/issues/' . $id . '/report'));
         $this->same('李建国', $r['to']);
-        $this->status(409, $this->request('PUT', '/api/v1/notes/' . $id, array('title' => 'x')), 'locked after submit');
-        $this->status(409, $this->request('DELETE', '/api/v1/notes/' . $id), 'cannot delete a submitted note');
-        $this->same(1, $this->notes($f['uLead']['id'], 'note_submitted', 'note', $id));
-        $this->status(200, $this->request('POST', '/api/v1/notes/' . $id . '/withdraw'));
-        $this->same(0, $this->notes($f['uLead']['id'], 'note_submitted', 'note', $id), 'withdrawn: unread message removed');
-        $this->status(200, $this->request('POST', '/api/v1/notes/' . $id . '/submit'));
+        $this->status(409, $this->request('PUT', '/api/v1/issues/' . $id, array('title' => 'x')), 'locked after reporting');
+        $this->status(409, $this->request('DELETE', '/api/v1/issues/' . $id), 'cannot delete a reported item');
+        $this->same(1, $this->notes($f['uLead']['id'], 'issue_reported', 'issue', $id));
+        $w = $this->data($this->request('POST', '/api/v1/issues/' . $id . '/withdraw'));
+        $this->same(true, $w['draft'], 'nobody opened it: back to a draft');
+        $this->same('draft', (string) DB::value('SELECT status FROM issues WHERE id = ?', array($id)));
+        $this->same(0, $this->notes($f['uLead']['id'], 'issue_reported', 'issue', $id), 'withdrawn: unread message removed');
+        $this->status(200, $this->request('PUT', '/api/v1/issues/' . $id, array('title' => '联调问题记录', 'body' => '秘密正文：改好了再报')), 'a draft again: can be changed');
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $id . '/report'));
 
-        // the head reads it with a comment
+        // the head: a pending item and a to-do; opening = read (the writer is told); a comment once
         $this->login($f['uLead']['username']);
-        $meta = $this->data($this->request('GET', '/api/v1/notes/meta'));
-        $this->same(true, $meta['inbox']);
-        $this->same(1, $meta['inbox_unread']);
-        $rows = $this->data($this->request('GET', '/api/v1/notes', null, array('box' => 'inbox', 'filter' => 'unread')))['rows'];
-        $this->same($id, $rows[0]['id']);
-        $n = $this->data($this->request('GET', '/api/v1/notes/' . $id));
-        $this->same(true, $n['caps']['read']);
-        $this->same(0, $this->notes($f['uLead']['id'], 'note_submitted', 'note', $id, true), 'opening marks the message read');
+        $this->same(1, $this->data($this->request('GET', '/api/v1/issues/meta'))['pending']);
+        $rows = $this->data($this->request('GET', '/api/v1/issues', null, array('box' => 'in')))['rows'];
+        $this->same(array($id, 'up'), array($rows[0]['id'], $rows[0]['direction']));
         $todo = $this->data($this->request('GET', '/api/v1/todo'));
-        $this->ok(in_array('note_read', array_column($todo['rows'], 'kind'), true), 'received note is a to-do');
-        $this->status(200, $this->request('POST', '/api/v1/notes/' . $id . '/read', array('reply' => '先按部门分页，下周评审')));
-        $this->status(409, $this->request('POST', '/api/v1/notes/' . $id . '/read', array()), 'already read');
-        $this->same(1, $this->notes($f['uWang']['id'], 'note_replied', 'note', $id));
+        $this->ok(in_array('issue_report', array_column($todo['rows'], 'kind'), true), 'a reported item is a to-do');
+        $x = $this->data($this->request('GET', '/api/v1/issues/' . $id));
+        $this->same(array('recipient', true, false), array($x['role'], $x['caps']['reply'], $x['caps']['forward']));
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $id . '/read'));
+        $this->same(0, $this->notes($f['uLead']['id'], 'issue_reported', 'issue', $id, true), 'opening marks the message read');
+        $this->same(1, $this->notes($f['uWang']['id'], 'issue_up_read', 'issue', $id), 'the writer is told it was read');
+        $this->same(0, $this->data($this->request('GET', '/api/v1/issues/meta'))['pending'], 'read: nothing pending');
+        $this->status(422, $this->request('POST', '/api/v1/issues/' . $id . '/reply', array('reply' => '')), 'comment text required');
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $id . '/reply', array('reply' => '先按部门分页，下周评审')));
+        $this->status(409, $this->request('POST', '/api/v1/issues/' . $id . '/reply', array('reply' => 'again')), 'one comment');
+        $this->same(1, $this->notes($f['uWang']['id'], 'issue_up_replied', 'issue', $id));
 
-        // read notes stay as records; copy to continue
+        // the writer sees the comment; opened items withdraw into a record; copy to continue
         $this->login($f['uWang']['username']);
-        $this->status(409, $this->request('POST', '/api/v1/notes/' . $id . '/withdraw'), 'cannot withdraw after reading');
-        $this->status(409, $this->request('DELETE', '/api/v1/notes/' . $id));
-        $n = $this->data($this->request('GET', '/api/v1/notes/' . $id));
-        $this->same('先按部门分页，下周评审', $n['reply']);
-        $copy = $this->data($this->request('POST', '/api/v1/notes/' . $id . '/copy'))['id'];
-        $this->same('private', (string) DB::value('SELECT status FROM notes WHERE id = ?', array($copy)));
-        $this->status(200, $this->request('DELETE', '/api/v1/notes/' . $copy));
+        $x = $this->data($this->request('GET', '/api/v1/issues/' . $id));
+        $this->same(array('owner', '先按部门分页，下周评审', '李建国'), array($x['role'], $x['recipients'][0]['reply'], $x['to']));
+        $mine = $this->data($this->request('GET', '/api/v1/issues', null, array('box' => 'mine', 'filter' => 'sent')))['rows'];
+        $this->same(array($id, '李建国', 1), array($mine[0]['id'], $mine[0]['to'], $mine[0]['done']));
+        $w = $this->data($this->request('POST', '/api/v1/issues/' . $id . '/withdraw'));
+        $this->same(false, $w['draft'], 'opened: kept as a withdrawn record');
+        $this->same('withdrawn', (string) DB::value('SELECT status FROM issues WHERE id = ?', array($id)));
+        $this->same(0, $this->notes($f['uLead']['id'], 'issue_withdrawn', 'issue', $id), 'the head had nothing left to do');
+        $copy = $this->data($this->request('POST', '/api/v1/issues/' . $id . '/copy'))['id'];
+        $this->same('draft', (string) DB::value('SELECT status FROM issues WHERE id = ?', array($copy)));
+        $this->status(200, $this->request('DELETE', '/api/v1/issues/' . $copy));
 
         // the department head reports to a unit head; the unit head has nobody above
         $this->login($f['uLead']['username']);
-        $sup = $this->data($this->request('GET', '/api/v1/notes/meta'))['superior'];
+        $sup = $this->data($this->request('GET', '/api/v1/issues/meta'))['superior'];
         $this->same('unit', (string) DB::value('SELECT r.scope FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?', array($sup['id'])));
         $this->login($f['uUnit']['username']);
-        $this->same(null, $this->data($this->request('GET', '/api/v1/notes/meta'))['superior']);
-        $nid = $this->data($this->request('POST', '/api/v1/notes', array('title' => '单位负责人的记事')))['id'];
-        $this->status(409, $this->request('POST', '/api/v1/notes/' . $nid . '/submit'), 'no superior');
+        $this->same(null, $this->data($this->request('GET', '/api/v1/issues/meta'))['superior']);
+        $nid = $this->draft('单位负责人的记事');
+        $this->status(409, $this->request('POST', '/api/v1/issues/' . $nid . '/report'), 'no superior');
 
         // logs keep the title and the action, never the text
-        $this->same(0, (int) DB::value("SELECT COUNT(*) FROM operation_logs WHERE module = 'note' AND detail LIKE ?", array('%秘密正文%')));
-        $this->ok((int) DB::value("SELECT COUNT(*) FROM operation_logs WHERE module = 'note' AND action = 'note_submitted' AND target_id = ?", array($id)) >= 2);
+        $this->same(0, (int) DB::value("SELECT COUNT(*) FROM operation_logs WHERE module = 'issue' AND detail LIKE ?", array('%秘密正文%')));
+        $this->ok((int) DB::value("SELECT COUNT(*) FROM operation_logs WHERE module = 'issue' AND action = 'issue_reported' AND target_id = ?", array($id)) >= 2);
     }
 
-    public function testIssues()
+    public function testWorkItemsSendDown()
     {
         $f = $this->f;
         $due = date('Y-m-d', time() + 3 * 86400);
         $this->login($f['uWang']['username']);
-        $this->status(403, $this->request('POST', '/api/v1/issues', array('title' => 'x')), 'members cannot send');
+        $wd = $this->draft('成员不能下发');
+        $this->status(403, $this->request('POST', '/api/v1/issues/' . $wd . '/send', array('recipients' => (string) $f['uChen']['id'])), 'members cannot send down');
         $this->same(false, $this->data($this->request('GET', '/api/v1/issues/meta'))['can_send']);
 
         $this->login($f['uLead']['username']);
@@ -141,35 +169,39 @@ class AffairsTest extends TestCase
         $this->ok(in_array($f['uWang']['id'], $ids, true) && in_array($f['uChen']['id'], $ids, true), 'own department and its groups');
         $this->ok(!in_array($f['uZhou']['id'], $ids, true) && !in_array($f['uLead']['id'], $ids, true), 'not other departments, not oneself');
 
-        $base = array('title' => '报表功能上线前自测清单', 'body' => '请按附件清单逐项自测', 'need_reply' => '1', 'due_date' => $due, 'due_time' => '17:30');
-        $this->status(422, $this->request('POST', '/api/v1/issues', array_merge($base, array('recipients' => (string) $f['uZhou']['id']))), 'outside scope');
-        $this->status(422, $this->request('POST', '/api/v1/issues', array_merge($base, array('recipients' => ''))), 'recipients required');
-        $this->status(422, $this->request('POST', '/api/v1/issues', array_merge($base, array('due_date' => '', 'recipients' => (string) $f['uWang']['id']))), 'deadline required');
-        $this->status(422, $this->request('POST', '/api/v1/issues', array_merge($base, array('due_date' => date('Y-m-d', time() - 86400), 'recipients' => (string) $f['uWang']['id']))), 'deadline in the past');
-        $doc = $this->tmpFile('自测清单.txt', "1. 导出\n2. 打印\n");
-        $r = $this->upload('/api/v1/issues', array($doc), array_merge($base, array('recipients' => $f['uWang']['id'] . ',' . $f['uChen']['id'])));
+        $iid = $this->draft('报表功能上线前自测清单', '请按附件清单逐项自测', array($this->tmpFile('自测清单.txt', "1. 导出\n2. 打印\n")));
+        $send = function ($id, array $in) {
+            return $this->request('POST', '/api/v1/issues/' . $id . '/send', $in);
+        };
+        $base = array('need_reply' => '1', 'due_date' => $due, 'due_time' => '17:30');
+        $this->status(422, $send($iid, array_merge($base, array('recipients' => (string) $f['uZhou']['id']))), 'outside scope');
+        $this->status(422, $send($iid, array_merge($base, array('recipients' => ''))), 'recipients required');
+        $this->status(422, $send($iid, array_merge($base, array('due_date' => '', 'recipients' => (string) $f['uWang']['id']))), 'deadline required');
+        $this->status(422, $send($iid, array_merge($base, array('due_date' => date('Y-m-d', time() - 86400), 'recipients' => (string) $f['uWang']['id']))), 'deadline in the past');
+        $r = $send($iid, array_merge($base, array('recipients' => $f['uWang']['id'] . ',' . $f['uChen']['id'])));
         $this->status(200, $r);
-        $iid = $this->data($r)['id'];
-        $this->same('order', $this->data($r)['kind']);
-        $tip = $this->data($this->request('POST', '/api/v1/issues', array('title' => '周五下午停电', 'need_reply' => '0', 'recipients' => (string) $f['uChen']['id'])));
-        $this->same('tip', $tip['kind']);
-        $docItem = $this->upload('/api/v1/issues', array($this->tmpFile('安全检查通知.txt', 'x')), array('title' => '年末信息安全检查', 'need_reply' => '0', 'recipients' => (string) $f['uChen']['id']));
-        $this->same('doc', $this->data($docItem)['kind']);
+        $this->same(array('order', 2), array($this->data($r)['kind'], $this->data($r)['n']));
+        $this->status(409, $this->request('PUT', '/api/v1/issues/' . $iid, array('title' => 'x')), 'locked after sending');
+        $tip = $this->draft('周五下午停电');
+        $this->same('tip', $this->data($send($tip, array('need_reply' => '0', 'recipients' => (string) $f['uChen']['id'])))['kind']);
+        $docItem = $this->draft('年末信息安全检查', '', array($this->tmpFile('安全检查通知.txt', 'x')));
+        $this->same('doc', $this->data($send($docItem, array('need_reply' => '0', 'recipients' => (string) $f['uChen']['id'])))['kind']);
 
         // recipient: bell, to-do, read on opening
         $this->same(1, $this->notes($f['uWang']['id'], 'issue_sent_order', 'issue', $iid));
         $this->login($f['uWang']['username']);
         $p = $this->data($this->request('GET', '/api/v1/me/pulse'));
-        $this->ok($p['unread'] >= 1 && $p['counts']['issues'] === 1, 'pulse counts');
+        $this->ok($p['counts']['todo'] >= 1 && $p['counts']['issues'] === 1 && $p['attention'] === $p['counts']['todo'] + $p['counts']['notify'], 'pulse counts');
         $todo = $this->data($this->request('GET', '/api/v1/todo'));
         $this->same('issue_order', $todo['rows'][0]['kind']);
         $x = $this->data($this->request('GET', '/api/v1/issues/' . $iid));
-        $this->same('recipient', $x['role']);
+        $this->same(array('recipient', 'down', false), array($x['role'], $x['direction'], $x['caps']['forward']));
         $this->same(1, count($x['files']));
         $docRel = $x['files'][0]['relation_id'];
         $this->status(200, $this->request('POST', '/api/v1/issues/' . $iid . '/read'));
         $this->ok(DB::value('SELECT read_at FROM issue_recipients WHERE issue_id = ? AND user_id = ?', array($iid, $f['uWang']['id'])) !== null);
         $this->same(0, $this->notes($f['uWang']['id'], 'issue_sent_order', 'issue', $iid, true), 'opening marks the bell message read');
+        $this->same(0, $this->notes($f['uLead']['id'], 'issue_up_read', 'issue', $iid), 'reading a sent-down item tells nobody');
 
         // nudge: unfinished people only, once an hour
         $this->login($f['uLead']['username']);
@@ -177,7 +209,7 @@ class AffairsTest extends TestCase
         $this->same(2, $n['nudged']);
         $this->status(409, $this->request('POST', '/api/v1/issues/' . $iid . '/nudge'), 'one nudge per hour');
 
-        // reply with a file
+        // reply with a file; a read-only item is finished by opening it
         $this->login($f['uWang']['username']);
         $this->status(422, $this->request('POST', '/api/v1/issues/' . $iid . '/reply', array('reply' => '')), 'reply text required');
         $r = $this->upload('/api/v1/issues/' . $iid . '/reply', array($this->tmpFile('自测结果.txt', 'ok')), array('reply' => '已完成，发现 2 个问题'));
@@ -186,12 +218,16 @@ class AffairsTest extends TestCase
         $this->status(409, $this->request('POST', '/api/v1/issues/' . $iid . '/reply', array('reply' => 'again')), 'already replied');
         $this->same(1, $this->notes($f['uLead']['id'], 'issue_done', 'issue', $iid));
         $this->login($f['uChen']['username']);
-        $this->status(409, $this->request('POST', '/api/v1/issues/' . $tip['id'] . '/reply', array('reply' => 'x')), 'tips need no reply');
+        $this->status(409, $this->request('POST', '/api/v1/issues/' . $tip . '/reply', array('reply' => 'x')), 'read-only items need no reply');
+        $this->same(false, $this->data($this->request('GET', '/api/v1/issues/' . $tip))['caps']['reply']);
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $tip . '/read'));
+        $pending = array_column($this->data($this->request('GET', '/api/v1/issues', null, array('box' => 'in')))['rows'], 'id');
+        $this->ok(!in_array($tip, $pending, true) && in_array($iid, $pending, true), 'an opened read-only item is finished');
 
-        // sender view: progress and reply files; file visibility
+        // writer view: progress and reply files; file visibility
         $this->login($f['uLead']['username']);
         $x = $this->data($this->request('GET', '/api/v1/issues/' . $iid));
-        $this->same('sender', $x['role']);
+        $this->same('owner', $x['role']);
         $byUser = array();
         foreach ($x['recipients'] as $rr) {
             $byUser[$rr['user_id']] = $rr;
@@ -199,15 +235,14 @@ class AffairsTest extends TestCase
         $this->ok($byUser[$f['uWang']['id']]['done_at'] !== '' && count($byUser[$f['uWang']['id']]['files']) === 1);
         $this->same(1, $byUser[$f['uChen']['id']]['nudge_count']);
         $replyRel = $byUser[$f['uWang']['id']]['files'][0]['relation_id'];
-        $this->status(200, $this->request('GET', '/api/v1/files/' . $replyRel), 'sender reads reply files');
-        $sent = $this->data($this->request('GET', '/api/v1/issues', null, array('box' => 'sent')))['rows'];
+        $this->status(200, $this->request('GET', '/api/v1/files/' . $replyRel), 'the writer reads reply files');
         $row = null;
-        foreach ($sent as $s) {
+        foreach ($this->data($this->request('GET', '/api/v1/issues', null, array('box' => 'mine', 'filter' => 'open')))['rows'] as $s) {
             if ($s['id'] === $iid) {
                 $row = $s;
             }
         }
-        $this->same(array(2, 1), array($row['n'], $row['done']));
+        $this->same(array(2, 1, 'down'), array($row['n'], $row['done'], $row['direction']));
         $this->login($f['uChen']['username']);
         $this->status(404, $this->request('GET', '/api/v1/files/' . $replyRel), 'other recipients cannot read reply files');
         $this->status(200, $this->request('GET', '/api/v1/files/' . $docRel), 'recipients read the documents');
@@ -216,13 +251,38 @@ class AffairsTest extends TestCase
         $this->status(404, $this->request('GET', '/api/v1/issues/' . $iid), 'not a recipient');
         $this->status(404, $this->request('GET', '/api/v1/files/' . $docRel));
 
-        // withdraw: unfinished recipients are told; nothing can be done afterwards
+        // forward: the unit head sends to the department head, who forwards it (text and documents) to the department
+        $this->login($f['uUnit']['username']);
+        $top = $this->draft('年终总结报送', '各部门汇总后报送', array($this->tmpFile('总结模板.txt', 't')));
+        $this->status(200, $send($top, array_merge($base, array('recipients' => (string) $f['uLead']['id']))));
         $this->login($f['uLead']['username']);
-        $this->status(200, $this->request('POST', '/api/v1/issues/' . $iid . '/withdraw'));
+        $x = $this->data($this->request('GET', '/api/v1/issues/' . $top));
+        $this->same(true, $x['caps']['forward']);
+        $fw = $this->data($this->request('POST', '/api/v1/issues/' . $top . '/forward'))['id'];
+        $this->same($fw, $this->data($this->request('POST', '/api/v1/issues/' . $top . '/forward'))['id'], 'an unsent forward is reused');
+        $d = $this->data($this->request('GET', '/api/v1/issues/' . $fw));
+        $this->same(array('draft', '年终总结报送', true, 1, '年终总结报送'), array($d['status'], $d['title'], $d['need_reply'], count($d['files']), $d['source']['title']));
+        $this->status(200, $send($fw, array_merge($base, array('recipients' => (string) $f['uWang']['id']))));
+        $this->login($f['uWang']['username']);
+        $this->status(403, $this->request('POST', '/api/v1/issues/' . $fw . '/forward'), 'members cannot forward');
+        $this->status(200, $this->request('GET', '/api/v1/files/' . $this->data($this->request('GET', '/api/v1/issues/' . $fw))['files'][0]['relation_id']), 'forwarded documents can be read');
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $fw . '/reply', array('reply' => '软件组已写好')));
+        $this->login($f['uUnit']['username']);
+        $x = $this->data($this->request('GET', '/api/v1/issues/' . $top));
+        $this->same(array('n' => 1, 'finished' => 1), $x['recipients'][0]['forward'], 'the unit head sees how far the forward got');
+
+        // withdraw: unopened → a draft again (messages taken back); opened → a record, unfinished people are told
+        $this->login($f['uLead']['username']);
+        $t2 = $this->draft('临时通知');
+        $this->status(200, $send($t2, array('need_reply' => '0', 'recipients' => (string) $f['uChen']['id'])));
+        $this->same(true, $this->data($this->request('POST', '/api/v1/issues/' . $t2 . '/withdraw'))['draft']);
+        $this->same(0, $this->notes($f['uChen']['id'], 'issue_sent_tip', 'issue', $t2), 'message taken back');
+        $this->same(false, $this->data($this->request('POST', '/api/v1/issues/' . $iid . '/withdraw'))['draft']);
         $this->same(1, $this->notes($f['uChen']['id'], 'issue_withdrawn', 'issue', $iid));
         $this->same(0, $this->notes($f['uWang']['id'], 'issue_withdrawn', 'issue', $iid), 'finished recipients are not told');
         $this->status(409, $this->request('POST', '/api/v1/issues/' . $iid . '/nudge'));
         $this->login($f['uChen']['username']);
+        $this->status(404, $this->request('GET', '/api/v1/issues/' . $t2), 'a draft again: recipients cannot see it');
         $this->status(409, $this->request('POST', '/api/v1/issues/' . $iid . '/reply', array('reply' => 'x')), 'withdrawn');
         $todo = $this->data($this->request('GET', '/api/v1/todo'));
         $this->ok(!in_array('/affairs/issues?id=' . $iid, array_column($todo['rows'], 'link'), true), 'withdrawn item leaves the to-dos');
@@ -240,7 +300,58 @@ class AffairsTest extends TestCase
             }
         }
         $this->ok(in_array($f['uLead']['id'], $heads, true) && in_array($f['uZhou']['id'], $heads, true));
-        $this->ok($this->auditOps('issue_sent') >= 3 && $this->auditOps('issue_nudged') >= 1 && $this->auditOps('issue_withdrawn') >= 1);
+        $this->ok($this->auditOps('issue_sent') >= 5 && $this->auditOps('issue_nudged') >= 1 && $this->auditOps('issue_withdrawn') >= 2);
+    }
+
+    /** 待办与通知: messages about a to-do are shown with it and not counted again; one number for menu and bell. */
+    public function testInboxFoldsMessages()
+    {
+        $f = $this->f;
+        $due = date('Y-m-d', time() + 3 * 86400);
+        $this->login($f['uLead']['username']);
+        $iid = $this->draft('整理年度档案', '按清单整理');
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $iid . '/send', array('need_reply' => '1', 'due_date' => $due, 'due_time' => '17:30',
+            'recipients' => $f['uWang']['id'] . ',' . $f['uChen']['id'])));
+
+        // the recipient: one to-do, no unread notice for the same thing, one number
+        $this->login($f['uWang']['username']);
+        $p = $this->data($this->request('GET', '/api/v1/me/pulse'));
+        $this->same(array(1, 0, 1), array($p['counts']['todo'], $p['counts']['notify'], $p['attention']), 'counted once');
+        $this->same(0, count($this->data($this->request('GET', '/api/v1/notifications', null, array('tab' => 'unread')))['rows']), 'not an unread notice');
+        $all = $this->data($this->request('GET', '/api/v1/notifications', null, array('tab' => 'all')))['rows'];
+        $this->same(array('issue_sent_order', true), array($all[0]['type'], $all[0]['folded']), 'listed under 全部, marked as belonging to a to-do');
+
+        // a nudge is written on the to-do row, still counted once
+        $this->login($f['uLead']['username']);
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $iid . '/nudge'));
+        $this->login($f['uWang']['username']);
+        $todo = $this->data($this->request('GET', '/api/v1/todo'));
+        $row = $todo['rows'][0];
+        $this->same(array('issue_order', 1, 'issue_nudge'), array($row['kind'], $row['reminded'], $row['latest']['type']));
+        $this->ok(!isset($row['biz']), 'record keys stay on the server');
+        $this->same(0, $todo['counts']['notify']);
+        $bell = $this->data($this->request('GET', '/api/v1/me/bell'));
+        $this->same(array(1, 0, 1), array(count($bell['todo']), count($bell['notices']), $bell['counts']['todo']));
+
+        // handled: the to-do leaves; the writer gets a notice (a result)
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $iid . '/read'));
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $iid . '/reply', array('reply' => '已整理')));
+        $p = $this->data($this->request('GET', '/api/v1/me/pulse'));
+        $this->same(array(0, 0), array($p['counts']['todo'], $p['counts']['notify']));
+        $this->login($f['uLead']['username']);
+        $bell = $this->data($this->request('GET', '/api/v1/me/bell'));
+        $this->same('issue_done', $bell['notices'][0]['type'], 'a result is a notice');
+        $this->ok($bell['counts']['notify'] >= 1);
+
+        // withdrawn after someone opened it: the other recipient's to-do is gone, its message is read, the withdrawal is a notice
+        $this->status(200, $this->request('POST', '/api/v1/issues/' . $iid . '/withdraw'));
+        $this->login($f['uChen']['username']);
+        $p = $this->data($this->request('GET', '/api/v1/me/pulse'));
+        $this->same(array(0, 1), array($p['counts']['todo'], $p['counts']['notify']));
+        $this->ok(DB::value("SELECT read_at FROM notifications WHERE user_id = ? AND type = 'issue_sent_order' AND biz_id = ?", array($f['uChen']['id'], $iid)) !== null,
+            'a message whose to-do is gone is read');
+        $rows = $this->data($this->request('GET', '/api/v1/notifications', null, array('tab' => 'unread')))['rows'];
+        $this->same('issue_withdrawn', $rows[0]['type']);
     }
 
     private function auditOps($action)
@@ -327,8 +438,8 @@ class AffairsTest extends TestCase
         $this->login($f['uWang']['username']);
         $list = $this->data($this->request('GET', '/api/v1/notifications', null, array('tab' => 'unread')));
         $this->ok($list['unread'] >= 2 && count($list['rows']) === $list['unread']);
-        $one = $this->data($this->request('POST', '/api/v1/notifications/' . $list['rows'][0]['id'] . '/read'));
-        $this->same($list['unread'] - 1, $one['unread']);
+        $this->status(200, $this->request('POST', '/api/v1/notifications/' . $list['rows'][0]['id'] . '/read'));
+        $this->same($list['unread'] - 1, $this->data($this->request('GET', '/api/v1/me/pulse'))['counts']['notify']);
         $this->status(404, $this->request('POST', '/api/v1/notifications/' . $this->firstNoteOf($f['uLead']['id']) . '/read'), 'only own messages');
         $this->status(200, $this->request('POST', '/api/v1/notifications/read-all'));
         $this->same(0, $this->data($this->request('GET', '/api/v1/me/pulse'))['unread']);
@@ -384,8 +495,8 @@ class AffairsTest extends TestCase
         DB::table('user_prefs')->insert(array('user_id' => $f['uChen']['id'], 'pkey' => 'quiet_on', 'pvalue' => '1'));
         DB::table('user_prefs')->insert(array('user_id' => $f['uChen']['id'], 'pkey' => 'quiet_from', 'pvalue' => '09:00'));
         DB::table('user_prefs')->insert(array('user_id' => $f['uChen']['id'], 'pkey' => 'quiet_to', 'pvalue' => '10:00'));
-        $iid = DB::table('issues')->insert(array('sender_id' => $f['uLead']['id'], 'kind' => 'order', 'title' => '整理验收会议纪要', 'need_reply' => 1, 'due_at' => '2026-11-30 17:00:00',
-            'remind_freq' => 'auto', 'status' => 'active', 'created_at' => '2026-11-23 10:00:00'));
+        $iid = DB::table('issues')->insert(array('sender_id' => $f['uLead']['id'], 'direction' => 'down', 'kind' => 'order', 'title' => '整理验收会议纪要', 'need_reply' => 1,
+            'due_at' => '2026-11-30 17:00:00', 'remind_freq' => 'auto', 'status' => 'active', 'created_at' => '2026-11-23 10:00:00', 'sent_at' => '2026-11-23 10:00:00'));
         DB::table('issue_recipients')->insert(array('issue_id' => $iid, 'user_id' => $f['uWang']['id'], 'read_at' => '2026-11-23 11:00:00'));
         DB::table('issue_recipients')->insert(array('issue_id' => $iid, 'user_id' => $f['uChen']['id'], 'read_at' => '2026-11-23 11:00:00'));
         $count = function ($user, $type) use ($iid) {
@@ -444,10 +555,21 @@ class AffairsTest extends TestCase
         $this->login($f['uWang']['username']);
         $this->status(403, $this->request('GET', '/api/v1/reminder-rules'), 'members cannot change rules');
         $this->status(403, $this->request('GET', '/system/reminders'));
-        foreach (array('/affairs/todo', '/affairs/issues', '/affairs/notes', '/affairs/notifications') as $p) {
+        foreach (array('/affairs/inbox', '/affairs/issues') as $p) {
             $r = $this->request('GET', $p, null, array(), array('Accept' => 'text/html'));
             $this->status(200, $r, $p);
         }
+        foreach (array('/affairs/todo' => '', '/affairs/notifications' => 'note') as $p => $tab) {
+            $r = $this->request('GET', $p, null, array(), array('Accept' => 'text/html'));
+            $this->status(302, $r, $p . ' opens 待办与通知');
+            $this->contains('inbox', $r->headers['Location']);
+            if ($tab !== '') {
+                $this->contains('tab=' . $tab, $r->headers['Location']);
+            }
+        }
+        $r = $this->request('GET', '/affairs/notes', null, array(), array('Accept' => 'text/html'));
+        $this->status(302, $r, 'the old notebook address opens 工作事项');
+        $this->contains('issues', $r->headers['Location']);
         $home = $this->request('GET', '/me/profile', null, array(), array('Accept' => 'text/html'));
         $this->contains('我的事务', $home->body, 'member menu has 我的事务');
         $this->contains('id="bellBtn"', $home->body);

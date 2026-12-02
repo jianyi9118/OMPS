@@ -23,6 +23,11 @@ class ReportController extends Controller
         return ReportService::index($req, array_merge($this->filterArgs($req), array('per' => $req->str('per'), 'start' => $req->str('start'), 'end' => $req->str('end'))), $page, $size);
     }
 
+    public function preview(Request $req)
+    {
+        return ReportService::preview($req, $req->body);
+    }
+
     public function generate(Request $req)
     {
         return ReportService::generate($req, $req->body);

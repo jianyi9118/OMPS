@@ -4,7 +4,7 @@
 
 面向：维护和二次开发 OMPS 的技术人员。
 
-> 本文的字段清单由实际数据库结构生成（截至建表脚本 `2026_12_03_000017`，共 67 张表、714 个字段），表和关键字段的用途为人工说明。修改表结构后请同步更新本文。
+> 本文的字段清单由实际数据库结构生成（截至建表脚本 `2026_12_07_000021`，共 66 张表、705 个字段），表和关键字段的用途为人工说明。修改表结构后请同步更新本文。
 
 ## 1. 概述
 
@@ -128,9 +128,8 @@ erDiagram
 | 表 | 用途 |
 |---|---|
 | [`notifications`](#notifications) | 站内通知（铃铛）。 |
-| [`notes`](#notes) | 记事本：提交给上级前只有自己能看；提交后锁定，上级可批示（reply）。 |
-| [`issues`](#issues) | 下发事项：提示、文档（只读）和指令（需在期限内完成并回复）。 |
-| [`issue_recipients`](#issue-recipients) | 下发事项的每个收件人：阅读、完成、回复、催办次数。 |
+| [`issues`](#issues) | 工作事项（v0.52 由记事本和下发事项合并）：先写给自己（draft），再上报给上级（direction=up）或下发给下属（direction=down，只需阅读或需在期限内完成并回复）。 |
+| [`issue_recipients`](#issue-recipients) | 工作事项的每个接收人：阅读、完成或批示、回复、催办次数。 |
 | [`reminder_rules`](#reminder-rules) | 提醒规则（每种提醒一行）。 |
 | [`reminder_triggers`](#reminder-triggers) | 提醒规则的触发时间（提前多少、几点、每周 / 每月哪天、是否重复）。 |
 
@@ -819,7 +818,7 @@ erDiagram
 <a id="plans"></a>
 #### `plans`
 
-计划树（长期、年度、季度、月、周、日）。level 由起止日期自动判断；local_weight 为占上级的百分比；period_key 用于按期间查询。
+计划树（长期、年度、季度、月、周、日）。level 由起止日期自动判断；同一上级下的子计划平均分（各占 1/n，不存储）；period_key 用于按期间查询。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 |---|---|---|---|---|
@@ -838,7 +837,6 @@ erDiagram
 | `end_date` | date |  |  |  |
 | `time_label_mode` | varchar(10) |  | auto | 时间显示方式（自动 / 快捷 / 自定义文字） |
 | `time_label_text` | varchar(20) | 是 |  |  |
-| `local_weight` | decimal(6,2) |  | 100.00 | 占上级计划的百分比 |
 | `priority` | enum('high','medium','low') | 是 |  |  |
 | `status` | enum('active','done','cancelled') |  | active | 状态（取值见类型） |
 | `owner_person_id` | bigint(20) unsigned | 是 |  | 负责人 / 制定人 |
@@ -1046,57 +1044,39 @@ erDiagram
 
 - 索引: 普通 `idx_biz`(biz_type,biz_id); 普通 `idx_user_read`(user_id,read_at); 主键 `PRIMARY`(id); 唯一 `uk_dedupe`(dedupe_key)
 
-<a id="notes"></a>
-#### `notes`
-
-记事本：提交给上级前只有自己能看；提交后锁定，上级可批示（reply）。
-
-| 字段 | 类型 | 可空 | 默认 | 说明 |
-|---|---|---|---|---|
-| `id` | bigint(20) unsigned AUTO_INCREMENT |  |  | 主键，自增 |
-| `org_id` | bigint(20) unsigned |  | 1 | 单位编号（目前固定为 1，预留多单位） |
-| `owner_id` | bigint(20) unsigned |  |  |  |
-| `title` | varchar(200) |  |  |  |
-| `body` | mediumtext | 是 |  |  |
-| `plan_id` | bigint(20) unsigned | 是 |  | 计划（plans.id） |
-| `status` | enum('private','submitted','read') |  | private | 状态（取值见类型） |
-| `submitted_to` | bigint(20) unsigned | 是 |  | 提交给哪个上级（users.id） |
-| `submitted_at` | datetime | 是 |  |  |
-| `read_at` | datetime | 是 |  |  |
-| `reply` | text | 是 |  | 上级批示 |
-| `created_at` | datetime |  |  | 创建时间 |
-| `updated_at` | datetime | 是 |  | 修改时间 |
-| `version` | int(10) unsigned |  | 1 | 乐观锁版本号：保存时检查，防止两人同时修改互相覆盖 |
-
-- 索引: 普通 `idx_owner`(owner_id,updated_at); 普通 `idx_to`(submitted_to,status); 主键 `PRIMARY`(id)
-
 <a id="issues"></a>
 #### `issues`
 
-下发事项：提示、文档（只读）和指令（需在期限内完成并回复）。
+工作事项（v0.52 由记事本和下发事项合并）：先写给自己（draft），再上报给上级（direction=up）或下发给下属（direction=down，只需阅读或需在期限内完成并回复）。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 |---|---|---|---|---|
 | `id` | bigint(20) unsigned AUTO_INCREMENT |  |  | 主键，自增 |
 | `org_id` | bigint(20) unsigned |  | 1 | 单位编号（目前固定为 1，预留多单位） |
 | `sender_id` | bigint(20) unsigned |  |  |  |
-| `kind` | enum('tip','doc','order') |  |  | tip 提示 / doc 文档 / order 指令 |
+| `direction` | enum('up','down') | 是 |  | up 上报 / down 下发；空 = 还没发出（草稿） |
+| `kind` | enum('tip','doc','order') |  |  | 系统归类 tip / doc / order，只用于消息文字 |
 | `title` | varchar(200) |  |  |  |
-| `body` | text | 是 |  |  |
+| `body` | mediumtext | 是 |  |  |
+| `plan_id` | bigint(20) unsigned | 是 |  | 计划（plans.id） |
+| `source_id` | bigint(20) unsigned | 是 |  | 转发自哪条事项（issues.id） |
 | `need_reply` | tinyint(1) |  | 0 | 需要完成并回复 |
 | `due_at` | datetime | 是 |  |  |
 | `remind_freq` | enum('auto','day','half','2h') |  | auto | 催办频率 |
-| `status` | enum('active','withdrawn') |  | active | 状态（取值见类型） |
+| `status` | enum('draft','active','withdrawn') |  | draft | draft 仅自己 / active 已发出 / withdrawn 已撤回 |
 | `withdrawn_at` | datetime | 是 |  |  |
 | `overdue_told` | tinyint(1) |  | 0 |  |
+| `sent_at` | datetime | 是 |  | 发出时间（提醒从这里算起） |
 | `created_at` | datetime |  |  | 创建时间 |
+| `updated_at` | datetime | 是 |  | 修改时间 |
+| `version` | int(10) unsigned |  | 1 | 乐观锁版本号：保存时检查，防止两人同时修改互相覆盖 |
 
-- 索引: 普通 `idx_sender`(sender_id,created_at); 普通 `idx_status_due`(status,due_at); 主键 `PRIMARY`(id)
+- 索引: 普通 `idx_sender`(sender_id,created_at); 普通 `idx_source`(source_id); 普通 `idx_status_due`(status,due_at); 主键 `PRIMARY`(id)
 
 <a id="issue-recipients"></a>
 #### `issue_recipients`
 
-下发事项的每个收件人：阅读、完成、回复、催办次数。
+工作事项的每个接收人：阅读、完成或批示、回复、催办次数。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 |---|---|---|---|---|
@@ -1104,8 +1084,8 @@ erDiagram
 | `issue_id` | bigint(20) unsigned |  |  |  |
 | `user_id` | bigint(20) unsigned |  |  | 账号（users.id） |
 | `read_at` | datetime | 是 |  |  |
-| `done_at` | datetime | 是 |  |  |
-| `reply` | text | 是 |  |  |
+| `done_at` | datetime | 是 |  | 完成并回复，或写批示的时间 |
+| `reply` | text | 是 |  | 完成情况，或上级批示 |
 | `nudge_count` | int(10) unsigned |  | 0 | 被催办次数 |
 | `nudged_at` | datetime | 是 |  |  |
 

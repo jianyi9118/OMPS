@@ -187,9 +187,10 @@ class DeviceTest extends TestCase
 
         // the reporter opens the request from the notification: 故障与维修 shows only their own requests
         $link = (string) DB::value("SELECT link FROM notifications WHERE user_id = ? AND type = 'device_fault_cancelled' AND biz_id = ?", array($f['uChen']['id'], $fid2));
-        $this->same('/device/repair?id=' . $fid2, $link);
+        $this->same('/affairs/repair?id=' . $fid2, $link, 'the reporter goes to 我的事务 → 设备报修');
         $this->login($f['uChen']['username']);
         $this->status(200, $this->request('GET', '/device/repair'));
+        $this->status(200, $this->request('GET', '/affairs/repair'));
         $mine = $this->data($this->request('GET', '/api/v1/device-faults', null, array('status' => '')));
         $this->same(array($fid2), array_column($mine['rows'], 'id'), 'only the requests I reported');
         $this->same(array(), $mine['repairers']);
@@ -198,6 +199,12 @@ class DeviceTest extends TestCase
         $this->status(404, $this->request('GET', '/api/v1/device-faults/' . $fid), "someone else's request");
         $this->status(403, $this->request('POST', '/api/v1/device-faults/' . $fid2 . '/cancel', array('reason' => 'x')));
         $this->status(403, $this->request('GET', '/api/v1/device-repairs'));
+        // device staff: 设备报修 lists only their own reports, 故障与维修 everything
+        $this->login($f['uAdmin']['username']);
+        $everything = $this->data($this->request('GET', '/api/v1/device-faults', null, array('status' => '')));
+        $own = $this->data($this->request('GET', '/api/v1/device-faults', null, array('status' => '', 'mine' => '1')));
+        $this->ok(count($everything['rows']) >= 2 && !in_array($fid2, array_column($own['rows'], 'id'), true), 'mine=1: only my own reports');
+        $this->same(array(), $own['repairers']);
 
         // the device admin finds what they handled under 已处理
         $this->login($f['uAdmin']['username']);

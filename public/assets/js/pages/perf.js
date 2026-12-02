@@ -43,30 +43,22 @@
             (s.done ? '<div class="muted" style="margin:2px 0 0 4px">' + para(s.done) + "</div>" : "") + "</div>";
         }).join("") + (editable ? '<div><button type="button" class="btn link" data-quote="1">' + O.esc(t("perf.quote")) + "</button></div>" : "") + "</div>";
       }
-      if (r && r.status !== "draft") {
-        html += '<div class="note' + (r.status === "returned" ? " bad" : "") + '">' + statusPill(r.status) + " " +
-          O.esc(t("perf.state_note." + r.status, { at: r.reviewed_at || r.submitted_at })) + (r.comment ? "<br><b>" + O.esc(t(r.status === "returned" ? "perf.reason" : "perf.field.comment")) + "</b>" + O.esc(t("common.colon")) + para(r.comment) : "") + "</div>";
+      if (r && r.status !== "draft" && r.comment) {
+        html += '<div class="note' + (r.status === "returned" ? " bad" : "") + '"><b>' + O.esc(t(r.status === "returned" ? "perf.reason" : "perf.field.comment")) + "</b>" + O.esc(t("common.colon")) + para(r.comment) + "</div>";
       }
-      if (d.self_approves && editable) html += '<div class="muted" style="font-size:12.5px">' + O.esc(t("perf.self_approves")) + "</div>";
       box.innerHTML = html;
       var vals = r ? { progress: r.progress === null ? "" : String(r.progress), done: r.done, problems: r.problems, next: r.next } : { progress: "", done: "", problems: "", next: "" };
       if (!vals.done && d.sub.length) vals.done = quoteText(d.sub);
       var f;
       if (editable) {
         f = O.form([
-          { name: "progress", label: t("perf.field.progress"), max: 6, hint: d.reference !== null ? t("perf.reference", { pct: pct(d.reference) }) : t("perf.progress_hint") },
-          { name: "done", label: t("perf.field.done"), type: "textarea", rows: 5, max: 5000, req: true, hint: d.sub.length ? t("perf.done_hint") : "" },
+          { name: "progress", label: t("perf.field.progress"), max: 6, span2: true },
+          { name: "done", label: t("perf.field.done"), type: "textarea", rows: 5, max: 5000, req: true },
           { name: "problems", label: t("perf.field.problems"), type: "textarea", rows: 2, max: 2000 },
           { name: "next", label: t("perf.field.next"), type: "textarea", rows: 2, max: 2000 }
         ], vals);
         box.appendChild(f.el);
-        if (d.reference !== null) {
-          var pf = f.el.querySelector('[data-f="progress"] .hint');
-          pf.insertAdjacentHTML("beforeend", ' <button type="button" class="btn link" data-use="1">' + O.esc(t("perf.use_reference")) + "</button>");
-        }
-        var pin = f.el.querySelector('[name="progress"]');
-        pin.setAttribute("inputmode", "decimal");
-        pin.style.maxWidth = "120px";
+        var syncRange = slider(f, d.reference);
       } else {
         box.insertAdjacentHTML("beforeend", '<div class="fgrid">' +
           '<div class="fld"><label>' + O.esc(t("perf.field.progress")) + '</label><div class="ro">' + progress(r.progress) + "</div></div>" +
@@ -91,7 +83,7 @@
           var ta = box.querySelector('[name="done"]');
           ta.value = (ta.value ? ta.value.replace(/\s+$/, "") + "\n" : "") + quoteText(d.sub);
         }
-        if (b.hasAttribute("data-use")) box.querySelector('[name="progress"]').value = String(d.reference);
+        if (b.hasAttribute("data-use")) { box.querySelector('[name="progress"]').value = String(d.reference); syncRange(); }
         if (b.hasAttribute("data-up")) {
           O.pickFiles({ multiple: true }, function (list) {
             O.upload("/api/v1/perf/plans/" + planId + "/mine/files", list).then(function (res) {
@@ -130,9 +122,59 @@
           return O.api("POST", "/api/v1/perf/reports/" + r.id + "/withdraw", {}).then(function () { O.status(t("perf.withdrawn")); if (done) done(); });
         } });
       }
-      O.modal({ title: t("perf.write_title", { title: p.title }), width: 760, body: box, sticky: editable, buttons: buttons, onClose: function () { if (reportId && !r && done) done(); } });
+      var m = O.modal({ title: t("perf.write_title", { title: p.title }), width: 760, body: box, sticky: editable, buttons: buttons, onClose: function () { if (reportId && !r && done) done(); } });
+      // start in the text (the dialog would otherwise focus the slider)
+      if (editable) m.el.querySelector('[name="done"]').focus();
+      // the state of my result and its time sit right of the plan name in the title bar
+      if (r && r.status !== "draft") {
+        var at = r.status === "submitted" ? r.submitted_at : (r.status === "withdrawn" ? "" : r.reviewed_at);
+        m.el.querySelector(".m-h span").insertAdjacentHTML("afterend", '<span class="m-st">' + statusPill(r.status) + (at ? ' <span class="muted mono">' + O.esc(at.slice(0, 16)) + "</span>" : "") + "</span>");
+      }
     }, O.failed);
   }
+  /* 完成百分比: a slider to drag, and the number box on its right; the two follow each other. Returns the re-sync function. */
+  function slider(f, reference) {
+    var pin = f.el.querySelector('[name="progress"]');
+    pin.setAttribute("inputmode", "decimal");
+    pin.style.width = "80px";
+    var prow = document.createElement("div");
+    prow.className = "pf-prog";
+    pin.parentNode.insertBefore(prow, pin);
+    prow.innerHTML = '<input type="range" min="0" max="100" step="1" aria-label="' + O.esc(t("perf.field.progress")) + '">';
+    var rng = prow.firstChild;
+    prow.appendChild(pin);
+    prow.insertAdjacentHTML("beforeend", '<span class="muted">%</span>' + (reference !== null && reference !== undefined
+      ? '<button type="button" class="btn link" data-use="1" title="' + O.esc(t("perf.reference", { pct: pct(reference) })) + '">' + O.esc(t("perf.use_reference", { pct: pct(reference) })) + "</button>" : ""));
+    var sync = function () { var x = parseFloat(pin.value); rng.value = isNaN(x) ? 0 : Math.max(0, Math.min(100, x)); };
+    sync();
+    rng.addEventListener("input", function () { pin.value = rng.value; });
+    pin.addEventListener("input", sync);
+    return sync;
+  }
+
+  /* a superior corrects someone's result (its state stays; the person is told, the history and the log keep it) */
+  function editOther(plan, x, done) {
+    var s = x.shown, box = document.createElement("div");
+    var f = O.form([
+      { name: "progress", label: t("perf.field.progress"), max: 6, span2: true, req: true },
+      { name: "done", label: t("perf.field.done"), type: "textarea", rows: 5, max: 5000, req: true },
+      { name: "problems", label: t("perf.field.problems"), type: "textarea", rows: 2, max: 2000 },
+      { name: "next", label: t("perf.field.next"), type: "textarea", rows: 2, max: 2000 }
+    ], { progress: s.progress === null ? "" : String(s.progress), done: s.done, problems: s.problems, next: s.next });
+    box.appendChild(f.el);
+    slider(f, null);
+    var m = O.modal({ title: t("perf.edit_title", { name: x.person, title: plan.title }), width: 760, sticky: true, body: box, buttons: [{ t: t("common.cancel") }, { t: t("common.save"), cls: "pri", fn: function () {
+      var v = f.values();
+      v.version = x.version;
+      return O.submit(f, O.api("PUT", "/api/v1/perf/reports/" + x.id, v)).then(function (r) {
+        O.status(r.changed ? t("perf.edited_told", { name: x.person }) : t("common.saved"));
+        if (done) done();
+      });
+    } }] });
+    m.el.querySelector(".m-h span").insertAdjacentHTML("afterend", '<span class="m-st">' + statusPill(x.status) + "</span>");
+    m.el.querySelector('[name="done"]').focus();
+  }
+
   function quoteText(sub) {
     return sub.filter(function (s) { return s.done; }).map(function (s) { return "[" + O.plan.label(s.plan) + "] " + s.done.replace(/\s+$/, ""); }).join("\n");
   }
@@ -144,7 +186,8 @@
       (d.rows.length ? d.rows.map(function (x) {
         var s = x.shown, head = '<div style="display:flex;gap:8px;align-items:center"><b>' + O.esc(x.person) + "</b>" + statusPill(x.status) + (s && s.progress !== null ? " " + progress(s.progress) : "") +
           '<span class="sp" style="flex:1"></span>' + (x.id && (x.own || s) ? '<button type="button" class="btn link" data-hist="' + x.id + '">' + O.esc(t("perf.history")) + "</button>" : "") +
-          (x.own && done ? '<button type="button" class="btn sm" data-write="1">' + O.icon("write", 14) + " " + O.esc(t(x.status === "submitted" ? "perf.view_mine" : "perf.write")) + "</button>" : "") + "</div>";
+          (x.own && done ? '<button type="button" class="btn sm" data-write="1">' + O.icon("write", 14) + " " + O.esc(t(x.status === "submitted" ? "perf.view_mine" : "perf.write")) + "</button>" : "") +
+          (x.can_edit ? '<button type="button" class="btn sm" data-edit="' + x.person_id + '">' + O.icon("edit", 14) + " " + O.esc(t("perf.edit_other")) + "</button>" : "") + "</div>";
         var body = "";
         if (s) {
           if (s.approved_only) body += '<div class="muted" style="font-size:12px">' + O.esc(t("perf.approved_only")) + "</div>";
@@ -166,6 +209,10 @@
       if (!b) return;
       if (b.hasAttribute("data-hist")) history(+b.getAttribute("data-hist"));
       if (b.hasAttribute("data-write")) write(d.plan.id, done);
+      if (b.hasAttribute("data-edit")) {
+        var pid = +b.getAttribute("data-edit");
+        editOther(d.plan, d.rows.filter(function (x) { return x.person_id === pid; })[0], done);
+      }
     });
     return el;
   }

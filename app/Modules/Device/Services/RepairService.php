@@ -133,10 +133,10 @@ class RepairService
     /** Keyword fields of the request lists (the browser offers the same keys). */
     const SEARCH = array('asset_no' => 'd.asset_no', 'device' => 'd.name', 'location' => 'd.location', 'description' => 'f.description', 'cancel_reason' => 'f.cancel_reason');
 
-    /** $f = list filters (period on the report time). */
-    public static function index(Request $req, $status, array $f, $page, $size)
+    /** $f = list filters (period on the report time); $onlyMine: 我的事务 → 设备报修 lists my own reports even for device staff. */
+    public static function index(Request $req, $status, array $f, $page, $size, $onlyMine = false)
     {
-        $all = Permission::can($req->user, 'device.view');
+        $all = !$onlyMine && Permission::can($req->user, 'device.view');
         $q = $all ? self::base($req) : self::mine($req);
         if ($status === 'active') {
             $q->whereIn('f.status', array('open', 'repairing'));
@@ -291,7 +291,7 @@ class RepairService
         });
         Notify::markRead($uid, 'device_fault', (int) $f['id']);
         Notify::send(array((int) $f['reported_by']), 'device_fault_fixed', array('asset' => (string) $f['asset_no'], 'device' => (string) $f['device_name']),
-            '/device/repair?id=' . (int) $f['id'], 'device_fault', (int) $f['id'], $uid);
+            '/affairs/repair?id=' . (int) $f['id'], 'device_fault', (int) $f['id'], $uid);
         Audit::op($req->user, 'device', 'device_repair_finished', 'device', (int) $f['device_id'], $f['asset_no'] . ' ' . $f['device_name'],
             array('cost' => isset($v['cost']) ? $v['cost'] : null, 'parts' => count($parts)), $req->ip());
         return array('ok' => true);
@@ -314,7 +314,7 @@ class RepairService
         });
         Notify::markRead($uid, 'device_fault', (int) $f['id']);
         Notify::send(array((int) $f['reported_by']), 'device_fault_cancelled', array('asset' => (string) $f['asset_no'], 'device' => (string) $f['device_name'], 'reason' => (string) $v['reason']),
-            '/device/repair?id=' . (int) $f['id'], 'device_fault', (int) $f['id'], $uid);
+            '/affairs/repair?id=' . (int) $f['id'], 'device_fault', (int) $f['id'], $uid);
         Audit::op($req->user, 'device', 'device_fault_cancelled', 'device', (int) $f['device_id'], $f['asset_no'] . ' ' . $f['device_name'], array('reason' => $v['reason']), $req->ip());
         return array('ok' => true);
     }

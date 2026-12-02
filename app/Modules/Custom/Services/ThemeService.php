@@ -26,14 +26,15 @@ class ThemeService
         'blue' => array('#1F64B8', '#4F8FDB'), 'indigo' => array('#3D4FB8', '#7C8CE6'), 'teal' => array('#0E7480', '#3CB4BF'),
         'purple' => array('#6B3FA0', '#A37BD9'), 'crimson' => array('#A8323A', '#E06A72'), 'slate' => array('#44546A', '#8FA3BF'),
     );
-    const MODES = array('auto', 'light', 'dark');
+    /** Light or dark only (v0.55): the look never follows the computer's setting. */
+    const MODES = array('light', 'dark');
 
     public static function current()
     {
         $p = (string) Settings::get('theme_primary', 'blue');
         return array('primary' => isset(self::PRESETS[$p]) ? $p : 'blue', 'nav' => Settings::get('theme_nav', 'dark') === 'light' ? 'light' : 'dark',
             'top' => Settings::get('theme_top', 'white') === 'primary' ? 'primary' : 'white',
-            'default' => in_array(Settings::get('theme_default', 'auto'), self::MODES, true) ? (string) Settings::get('theme_default', 'auto') : 'auto');
+            'default' => in_array(Settings::get('theme_default', 'light'), self::MODES, true) ? (string) Settings::get('theme_default', 'light') : 'light');
     }
 
     /** What the page shell needs: data-theme, root classes, colour override, logo. */
@@ -57,7 +58,7 @@ class ThemeService
         if ($c['top'] === 'primary') {
             $classes[] = 'top-primary';
         }
-        return array('mode' => $mode, 'theme_attr' => $mode === 'auto' ? '' : $mode, 'classes' => implode(' ', $classes), 'css' => $css,
+        return array('mode' => $mode, 'theme_attr' => $mode, 'classes' => implode(' ', $classes), 'css' => $css,
             'logo' => self::logoRel() ? url('/brand/logo') . '?v=' . self::logoRel() : '');
     }
 

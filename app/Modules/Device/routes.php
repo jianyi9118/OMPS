@@ -11,6 +11,7 @@ $router->get('/api/v1/device-faults/options', $c . 'faultOptions');
 $router->post('/api/v1/device-faults/report', $c . 'report');
 // 故障与维修: device viewers see the requests in their scope, everyone else the ones they reported
 $router->get('/device/repair', $c . 'repairPage');
+$router->get('/affairs/repair', $c . 'ownRepairPage');
 $router->get('/api/v1/device-faults', $c . 'faults');
 $router->get('/api/v1/device-faults/{id}', $c . 'fault');
 

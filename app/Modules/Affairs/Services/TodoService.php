@@ -5,13 +5,14 @@ use Omps\Database\DB;
 use Omps\Engines\Permission;
 
 /**
- * 待办事项 (design §13.1, §17): everything waiting for the user, read live from the business
- * tables, so an item leaves the list the moment it is handled; history() lists what the user handled. Text is built in the browser from
+ * 待处理 of 待办与通知 (design §13.1, §17): everything waiting for the user, read live from the business
+ * tables, so an item leaves the list the moment it is handled. Each row names its record (biz = [type, id], the
+ * same as the bell messages about it), so those messages are shown with the row instead of as separate notices; history() lists what the user handled. Text is built in the browser from
  * kind + params (language key todo.msg.<kind>).
  */
 class TodoService
 {
-    const KINDS = array('issue_order', 'issue_read', 'note_read', 'perf_review', 'leave_review', 'change_review', 'perf_returned', 'perf_write', 'staff_assign',
+    const KINDS = array('issue_order', 'issue_report', 'issue_read', 'perf_review', 'leave_review', 'change_review', 'perf_returned', 'perf_write', 'staff_assign',
         'device_repair', 'device_fault', 'device_anomaly');
     const LIMIT = 50;
 
@@ -23,8 +24,8 @@ class TodoService
         $now = now();
         $soon = date('Y-m-d H:i:s', time() + 86400);
 
-        // received items: orders not done, read-only items not opened
-        $issues = DB::select("SELECT i.id, i.title, i.kind, i.need_reply, i.due_at, i.created_at, ir.read_at, u.display_name AS sender, sp.name AS sender_person
+        // received items (工作事项): to complete and not done, or not opened yet (sent down, or reported up to me)
+        $issues = DB::select("SELECT i.id, i.title, i.direction, i.need_reply, i.due_at, i.sent_at, ir.read_at, u.display_name AS sender, sp.name AS sender_person
             FROM issue_recipients ir JOIN issues i ON i.id = ir.issue_id JOIN users u ON u.id = i.sender_id LEFT JOIN personnel_profiles sp ON sp.id = u.person_id
             WHERE ir.user_id = ? AND i.status = 'active' AND ir.done_at IS NULL AND (i.need_reply = 1 OR ir.read_at IS NULL)
             ORDER BY i.due_at IS NULL, i.due_at, i.id DESC LIMIT " . self::LIMIT, array($uid));
@@ -34,21 +35,15 @@ class TodoService
             $order = (int) $i['need_reply'] === 1;
             $due = $i['due_at'] === null ? '' : substr((string) $i['due_at'], 0, 16);
             $over = $order && $i['due_at'] !== null && (string) $i['due_at'] < $now;
-            $rows[] = array('kind' => $order ? 'issue_order' : 'issue_read', 'params' => array('title' => (string) $i['title'], 'sender' => $sender, 'due' => $due),
-                'link' => '/affairs/issues?id=' . (int) $i['id'], 'at' => (string) $i['created_at'], 'due' => $due, 'overdue' => $over, 'unread' => $i['read_at'] === null);
+            $rows[] = array('kind' => $order ? 'issue_order' : ((string) $i['direction'] === 'up' ? 'issue_report' : 'issue_read'),
+                'params' => array('title' => (string) $i['title'], 'sender' => $sender, 'due' => $due),
+                'link' => '/affairs/issues?id=' . (int) $i['id'], 'at' => (string) $i['sent_at'], 'due' => $due, 'overdue' => $over, 'unread' => $i['read_at'] === null,
+                'biz' => array('issue', (int) $i['id']));
             if ($order && $i['due_at'] !== null && (string) $i['due_at'] <= $soon) {
                 $urgent[] = array('id' => (int) $i['id'], 'title' => (string) $i['title'], 'due' => $due, 'overdue' => $over);
             }
         }
         $issueCount = count($issues);
-
-        // notes submitted to me, not read yet
-        $notes = DB::select("SELECT n.id, n.title, n.submitted_at, u.display_name AS owner, op.name AS owner_person FROM notes n JOIN users u ON u.id = n.owner_id
-            LEFT JOIN personnel_profiles op ON op.id = u.person_id WHERE n.submitted_to = ? AND n.status = 'submitted' ORDER BY n.submitted_at LIMIT " . self::LIMIT, array($uid));
-        foreach ($notes as $n) {
-            $rows[] = array('kind' => 'note_read', 'params' => array('title' => (string) $n['title'], 'name' => $n['owner_person'] !== null ? (string) $n['owner_person'] : (string) $n['owner']),
-                'link' => '/affairs/notes?tab=inbox&id=' . (int) $n['id'], 'at' => (string) $n['submitted_at']);
-        }
 
         // results waiting for my review (fixed chain: scope covers the person, never myself)
         if (Permission::can($user, 'perf.audit')) {
@@ -61,7 +56,7 @@ class TodoService
             }
             foreach ($q->orderBy('r.submitted_at')->limit(self::LIMIT)->get() as $r) {
                 $rows[] = array('kind' => 'perf_review', 'params' => array('name' => (string) $r['name'], 'title' => (string) $r['title']),
-                    'link' => '/performance/review?focus=' . (int) $r['id'], 'at' => (string) $r['submitted_at']);
+                    'link' => '/performance/review?focus=' . (int) $r['id'], 'at' => (string) $r['submitted_at'], 'biz' => array('performance', (int) $r['id']));
             }
         }
 
@@ -75,7 +70,8 @@ class TodoService
             }
             foreach ($q->orderBy('l.created_at')->limit(self::LIMIT)->get() as $r) {
                 $rows[] = array('kind' => 'leave_review', 'params' => array('name' => (string) $r['name'], 'kind' => array('t' => 'leave.kind.' . $r['kind']),
-                    'start' => (string) $r['start_date'], 'end' => (string) $r['end_date']), 'link' => '/performance/review?view=leaves&id=' . (int) $r['id'], 'at' => (string) $r['created_at']);
+                    'start' => (string) $r['start_date'], 'end' => (string) $r['end_date']), 'link' => '/org/leaves?id=' . (int) $r['id'], 'at' => (string) $r['created_at'],
+                    'biz' => array('person_leave', (int) $r['id']));
             }
         }
 
@@ -88,17 +84,18 @@ class TodoService
                 $q->where('c.person_id', '<>', (int) $user['person_id']);
             }
             foreach ($q->orderBy('c.submitted_at')->limit(self::LIMIT)->get() as $r) {
-                $rows[] = array('kind' => 'change_review', 'params' => array('name' => (string) $r['name']), 'link' => '/org/staff?tab=review&id=' . (int) $r['id'], 'at' => (string) $r['submitted_at']);
+                $rows[] = array('kind' => 'change_review', 'params' => array('name' => (string) $r['name']), 'link' => '/org/staff?tab=review&id=' . (int) $r['id'], 'at' => (string) $r['submitted_at'],
+                    'biz' => array('change_request', (int) $r['id']));
             }
         }
 
         // my own results: returned ones, and tasks that need a result now
         if ($user['person_id'] !== null && Permission::can($user, 'perf.edit')) {
             $me = (int) $user['person_id'];
-            foreach (DB::select("SELECT r.plan_id, r.review_comment, r.reviewed_at, p.title FROM performance_reports r JOIN plans p ON p.id = r.plan_id
+            foreach (DB::select("SELECT r.id, r.plan_id, r.review_comment, r.reviewed_at, p.title FROM performance_reports r JOIN plans p ON p.id = r.plan_id
                 WHERE r.person_id = ? AND r.status = 'returned' AND p.deleted_at IS NULL ORDER BY r.reviewed_at LIMIT " . self::LIMIT, array($me)) as $r) {
                 $rows[] = array('kind' => 'perf_returned', 'params' => array('title' => (string) $r['title'], 'reason' => str_or_empty($r['review_comment'])),
-                    'link' => '/plans/mine?plan=' . (int) $r['plan_id'], 'at' => str_or_empty($r['reviewed_at']));
+                    'link' => '/plans/mine?plan=' . (int) $r['plan_id'], 'at' => str_or_empty($r['reviewed_at']), 'biz' => array('performance', (int) $r['id']));
             }
             $today = date('Y-m-d');
             $cal = \Omps\Engines\WorkCalendar::fromSettings();
@@ -109,7 +106,7 @@ class TodoService
                   AND ((p.level = 'day' AND p.start_date <= ? AND p.end_date >= ?) OR (p.level <> 'day' AND p.level <> 'long' AND p.end_date >= ? AND p.end_date <= ?))
                 ORDER BY p.end_date, p.id LIMIT " . self::LIMIT, array($me, $today, $today, $today, $nextWork)) as $p) {
                 $rows[] = array('kind' => 'perf_write', 'params' => array('title' => (string) $p['title'], 'end' => (string) $p['end_date'], 'level' => array('t' => 'plan.level.' . $p['level'])),
-                    'link' => '/plans/mine?plan=' . (int) $p['id'], 'at' => (string) $p['end_date'] . ' 00:00:00', 'due' => (string) $p['end_date']);
+                    'link' => '/plans/mine?plan=' . (int) $p['id'], 'at' => (string) $p['end_date'] . ' 00:00:00', 'due' => (string) $p['end_date'], 'biz' => array('plan', (int) $p['id']));
             }
         }
 
@@ -117,7 +114,8 @@ class TodoService
         $scope = Permission::scope($user);
         if (Permission::can($user, 'staff.edit') && ($scope === 'unit' || $scope === 'all')) {
             foreach (DB::select("SELECT id, name, updated_at FROM personnel_profiles WHERE deleted_at IS NULL AND unassigned = 1 AND status = 'active' ORDER BY updated_at LIMIT " . self::LIMIT) as $p) {
-                $rows[] = array('kind' => 'staff_assign', 'params' => array('name' => (string) $p['name']), 'link' => '/org/staff?unassigned=1', 'at' => str_or_empty($p['updated_at']));
+                $rows[] = array('kind' => 'staff_assign', 'params' => array('name' => (string) $p['name']), 'link' => '/org/staff?unassigned=1', 'at' => str_or_empty($p['updated_at']),
+                    'biz' => array('person', (int) $p['id']));
             }
         }
 
@@ -126,7 +124,7 @@ class TodoService
             foreach (DB::select("SELECT f.id, f.reported_at, d.asset_no, d.name FROM device_repairs r JOIN device_faults f ON f.id = r.fault_id JOIN devices d ON d.id = f.device_id
                 WHERE r.repairer_user_id = ? AND f.status = 'repairing' AND d.deleted_at IS NULL ORDER BY f.id LIMIT " . self::LIMIT, array($uid)) as $f) {
                 $rows[] = array('kind' => 'device_repair', 'params' => array('asset' => (string) $f['asset_no'], 'device' => (string) $f['name']),
-                    'link' => '/device/repair?id=' . (int) $f['id'], 'at' => (string) $f['reported_at']);
+                    'link' => '/device/repair?id=' . (int) $f['id'], 'at' => (string) $f['reported_at'], 'biz' => array('device_fault', (int) $f['id']));
             }
             if (Permission::can($user, 'device.edit')) {
                 $q = DB::table('device_faults f')->join('devices d', 'd.id', '=', 'f.device_id')->whereNull('d.deleted_at')->where('f.status', 'open')
@@ -134,14 +132,14 @@ class TodoService
                 \Omps\Modules\Device\Services\DeviceService::scopeQuery($q, $user, 'd');
                 foreach ($q->orderBy('f.id')->limit(self::LIMIT)->get() as $f) {
                     $rows[] = array('kind' => 'device_fault', 'params' => array('asset' => (string) $f['asset_no'], 'device' => (string) $f['name']),
-                        'link' => '/device/repair?id=' . (int) $f['id'], 'at' => (string) $f['reported_at']);
+                        'link' => '/device/repair?id=' . (int) $f['id'], 'at' => (string) $f['reported_at'], 'biz' => array('device_fault', (int) $f['id']));
                 }
                 $q = DB::table('device_anomalies a')->join('devices d', 'd.id', '=', 'a.device_id')->whereNull('d.deleted_at')->where('a.status', 'pending')
                     ->select(array('a.id', 'a.created_at', 'd.asset_no', 'd.name'));
                 \Omps\Modules\Device\Services\DeviceService::scopeQuery($q, $user, 'd');
                 foreach ($q->orderBy('a.id')->limit(self::LIMIT)->get() as $a) {
                     $rows[] = array('kind' => 'device_anomaly', 'params' => array('asset' => (string) $a['asset_no'], 'device' => (string) $a['name']),
-                        'link' => '/device/monitor?tab=anomaly&id=' . (int) $a['id'], 'at' => (string) $a['created_at']);
+                        'link' => '/device/monitor?tab=anomaly&id=' . (int) $a['id'], 'at' => (string) $a['created_at'], 'biz' => array('device_anomaly', (int) $a['id']));
                 }
             }
         }
@@ -152,8 +150,7 @@ class TodoService
             $ob = !empty($b['overdue']) ? -1 : $order[$b['kind']];
             return $oa === $ob ? strcmp($a['at'], $b['at']) : $oa - $ob;
         });
-        $notesCount = count($notes);
-        return array('rows' => $rows, 'urgent' => $urgent, 'counts' => array('todo' => count($rows), 'issues' => $issueCount, 'notes' => $notesCount));
+        return array('rows' => $rows, 'urgent' => $urgent, 'counts' => array('todo' => count($rows), 'issues' => $issueCount));
     }
 
     /**
@@ -202,22 +199,15 @@ class TodoService
             return $person !== null && $person !== '' ? (string) $person : (string) $account;
         };
 
-        // received items: orders I finished, read-only items I opened
-        $take("SELECT i.id, i.title, i.need_reply, IF(i.need_reply = 1, ir.done_at, ir.read_at) AS at, u.display_name AS sender, sp.name AS sender_person
+        // received items: those to complete that I finished, the others that I opened
+        $take("SELECT i.id, i.title, i.direction, i.need_reply, IF(i.need_reply = 1, ir.done_at, ir.read_at) AS at, u.display_name AS sender, sp.name AS sender_person
             FROM issue_recipients ir JOIN issues i ON i.id = ir.issue_id JOIN users u ON u.id = i.sender_id LEFT JOIN personnel_profiles sp ON sp.id = u.person_id
             WHERE ir.user_id = ? AND ((i.need_reply = 1 AND ir.done_at IS NOT NULL) OR (i.need_reply = 0 AND ir.read_at IS NOT NULL))", array($uid),
             array('title', 'sender', 'sender_person'), function ($r) use ($name) {
             $order = (int) $r['need_reply'] === 1;
-            return array('kind' => $order ? 'issue_order' : 'issue_read', 'params' => array('title' => (string) $r['title'], 'sender' => $name($r['sender_person'], $r['sender'])),
+            return array('kind' => $order ? 'issue_order' : ((string) $r['direction'] === 'up' ? 'issue_report' : 'issue_read'),
+                'params' => array('title' => (string) $r['title'], 'sender' => $name($r['sender_person'], $r['sender'])),
                 'result' => $order ? 'done' : 'read', 'at' => (string) $r['at'], 'link' => '/affairs/issues?id=' . (int) $r['id']);
-        });
-
-        // notes submitted to me that I read
-        $take("SELECT n.id, n.title, n.read_at AS at, u.display_name AS owner, op.name AS owner_person FROM notes n JOIN users u ON u.id = n.owner_id
-            LEFT JOIN personnel_profiles op ON op.id = u.person_id WHERE n.submitted_to = ? AND n.status = 'read' AND n.read_at IS NOT NULL", array($uid),
-            array('title', 'owner', 'owner_person'), function ($r) use ($name) {
-            return array('kind' => 'note_read', 'params' => array('title' => (string) $r['title'], 'name' => $name($r['owner_person'], $r['owner'])),
-                'result' => 'read', 'at' => (string) $r['at'], 'link' => '/affairs/notes?tab=inbox&id=' . (int) $r['id']);
         });
 
         // results I reviewed (a resubmitted result waits again and leaves the history), never my own
@@ -235,7 +225,7 @@ class TodoService
                 array($uid, $me), array('name'), function ($r) {
                 return array('kind' => 'leave_review', 'params' => array('name' => (string) $r['name'], 'kind' => array('t' => 'leave.kind.' . $r['kind']),
                     'start' => (string) $r['start_date'], 'end' => (string) $r['end_date']), 'result' => (string) $r['status'], 'at' => (string) $r['at'],
-                    'link' => '/performance/review?view=leaves&id=' . (int) $r['id']);
+                    'link' => '/org/leaves?id=' . (int) $r['id']);
             });
         }
 

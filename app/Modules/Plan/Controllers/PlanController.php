@@ -9,9 +9,8 @@ class PlanController extends Controller
 {
     public function minePage(Request $req)
     {
-        // members land here instead of a workbench, so 报修 is offered here too
-        $scripts = class_exists('Omps\\Modules\\Device\\Services\\RepairService') ? array('device', 'plan', 'perf', 'planview', 'plans') : array('plan', 'perf', 'planview', 'plans');
-        return $this->renderPage($req, 'Plan::plans', 'menu.plan_mine', array('mode' => 'mine'), $scripts);
+        // 报修 moved to 我的事务 → 设备报修 (v0.56)
+        return $this->renderPage($req, 'Plan::plans', 'menu.plan_mine', array('mode' => 'mine'), array('plan', 'perf', 'planview', 'plans'));
     }
 
     public function treePage(Request $req)

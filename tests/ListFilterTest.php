@@ -21,7 +21,6 @@ class ListFilterTest extends TestCase
             '/api/v1/device-collectors' => array('asset_no', 'device', 'computer', 'os', 'version', 'ip'),
             '/api/v1/issues' => array('title', 'body', 'sender'),
             '/api/v1/notifications' => array(),
-            '/api/v1/notes' => array('title', 'body', 'reply'),
             '/api/v1/todo/history' => array(),
             '/api/v1/logs/operation' => array('user', 'target', 'ip'),
             '/api/v1/logs/audit' => array('user', 'target', 'ip'),

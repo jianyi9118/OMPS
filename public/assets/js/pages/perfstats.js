@@ -20,12 +20,12 @@
 
   function mount(root) {
     var r0 = O.periodRange("month");
-    var st = { period: "month", from: r0[0], to: r0[1], kw: "", field: "", dept_id: "", person_id: "", gaps: "", sort: "", dir: 1 };
+    var st = O.keep("perfstats", { period: "month", from: r0[0], to: r0[1], kw: "", field: "", dept_id: "", person_id: "", gaps: "", sort: "", dir: 1 });
     var data = null, lists = null;
 
     root.innerHTML = '<div class="bar" id="ps_bar"><select id="ps_dept"><option value="">' + O.esc(t("staff.all_depts")) + "</option></select>" +
       '<select id="ps_person"><option value="">' + O.esc(t("plan.all_people")) + "</option></select>" +
-      '<select id="ps_gaps"><option value="">' + O.esc(t("perf.st.scope_all")) + '</option><option value="1">' + O.esc(t("perf.st.scope_gaps")) + "</option></select>" +
+      '<select id="ps_gaps"><option value="">' + O.esc(t("perf.st.scope_all")) + '</option><option value="1"' + (st.gaps ? " selected" : "") + ">" + O.esc(t("perf.st.scope_gaps")) + "</option></select>" +
       '<span class="sp"></span><button type="button" class="btn" id="ps_export">' + O.icon("download", 14) + " " + O.esc(t("perf.st.export")) + "</button></div>" +
       '<div class="kpis ps-kpis" id="ps_kpis"></div><div class="card" id="ps_card"></div>';
     var bar = root.querySelector("#ps_bar");

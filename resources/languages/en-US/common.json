@@ -77,7 +77,7 @@
   "home.staff": "Active staff",
   "home.users": "User accounts",
   "home.locked": "Locked accounts",
-  "home.phase_note": "Available: organization and people, staff records, plans and results (writing results, review, reports), my affairs (to-dos, issued items, notebook, notifications and reminders), devices (records, usage and monitoring, faults and repairs; report a fault from the workbench), statistics (people, departments, custom pages), customization (fields, statistics pages, theme, login pictures, document templates) and Word documents (reports, registration forms). File management, menus, languages and backups are available too.",
+  "home.phase_note": "Available: organization and people, staff records, plans and results (writing results, review, reports), my affairs (to-dos, work items, notifications and reminders), devices (records, usage and monitoring, faults and repairs; report a fault from the workbench), statistics (people, departments, custom pages), customization (fields, statistics pages, theme, login pictures, document templates) and Word documents (reports, registration forms). File management, menus, languages and backups are available too.",
   "error.title": "Something went wrong ({status})",
   "error.back_home": "Back to workbench",
   "error.title_refused": "This cannot be done",
@@ -121,5 +121,6 @@
   "dict.change_type.move_out": "Moved out",
   "dict.change_type.promote": "Promotion",
   "dict.change_type.leave": "Left",
-  "dict.change_type.retire": "Retired"
+  "dict.change_type.retire": "Retired",
+  "layout.expand": "Expand menu"
 }

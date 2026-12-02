@@ -27,6 +27,12 @@ class DeviceController extends Controller
         return $this->renderPage($req, 'Device::page', 'menu.dev_repair', array(), array('device', 'repair'));
     }
 
+    /** 我的事务 → 设备报修 (v0.56): everyone's own fault reports, with the 报修 button. */
+    public function ownRepairPage(Request $req)
+    {
+        return $this->renderPage($req, 'Device::page', 'menu.aff_repair', array('own' => true), array('device', 'repair'));
+    }
+
     public function legacy(Request $req)
     {
         return Response::redirect(url('/device/archive'));
@@ -144,7 +150,7 @@ class DeviceController extends Controller
     public function faults(Request $req)
     {
         list($page, $size) = $this->pageArgs($req);
-        return RepairService::index($req, $req->str('status'), $this->filterArgs($req), $page, $size);
+        return RepairService::index($req, $req->str('status'), $this->filterArgs($req), $page, $size, $req->str('mine') === '1');
     }
 
     public function fault(Request $req)

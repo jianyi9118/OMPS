@@ -1,4 +1,4 @@
-/* 审核与统计 → 请假: approve or reject the applications of my people, record leave for them directly */
+/* 组织与人员管理 → 请假管理 (page script leavemgr.js): approve or reject the applications of my people, record leave for them directly */
 (function () {
   "use strict";
   var O = window.OMPS, t = O.t;
@@ -12,10 +12,10 @@
   }
 
   function mount(root) {
-    var st = { tab: "", kw: "", dept_id: "", person_id: "", kind: "", page: 1, only: 0 };
+    var st = O.keep("leaves", { tab: "", kw: "", dept_id: "", person_id: "", kind: "", page: 1, only: 0 });
     var data = null, first = true;
     // jump from a to-do or a notification: flash that row (design §17)
-    var focusId = O.qs("view") === "leaves" ? +O.qs("id") || 0 : 0;
+    var focusId = +O.qs("id") || 0;
     root.innerHTML = '<div class="bar" id="lv_bar"><button type="button" class="btn" data-tab="pending"></button><button type="button" class="btn" data-tab="all"></button>' +
       '<select id="lv_dept"><option value="">' + O.esc(t("staff.all_depts")) + "</option></select>" +
       '<select id="lv_person"><option value="">' + O.esc(t("plan.all_people")) + "</option></select>" +
@@ -116,7 +116,6 @@
         }
       }));
       card.appendChild(O.pager(data, function (p) { st.page = p; load(); }));
-      card.insertAdjacentHTML("beforeend", '<div class="card-b muted" style="font-size:12.5px">' + O.esc(t("leave.hint")) + "</div>");
     }
 
     function approve(r) {

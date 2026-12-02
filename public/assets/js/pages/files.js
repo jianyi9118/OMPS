@@ -4,7 +4,7 @@
   var O = window.OMPS, t = O.t;
   var view = document.getElementById("view");
   var TABS = ["all", "mine", "dup", "trash"];
-  var st = { tab: TABS.indexOf(O.qs("tab")) >= 0 ? O.qs("tab") : "all", path: [], kw: "", open: {} };
+  var st = O.keep("files", { tab: TABS.indexOf(O.qs("tab")) >= 0 ? O.qs("tab") : "all", path: [], kw: "", open: {} });
   var D = null;
 
   function load() {

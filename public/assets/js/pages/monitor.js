@@ -4,7 +4,7 @@
   var O = window.OMPS, t = O.t, D = O.device;
   var view = document.getElementById("view");
   var TABS = ["usage", "anomaly", "clients", "scope"];
-  var state = { tab: TABS.indexOf(O.qs("tab")) >= 0 ? O.qs("tab") : "usage", page: 1, astatus: "pending", cstatus: "active" };
+  var state = O.keep("monitor", { tab: TABS.indexOf(O.qs("tab")) >= 0 ? O.qs("tab") : "usage", page: 1, astatus: "pending", cstatus: "active" });
   var focusId = +O.qs("id") || 0;
   var M = null;
 

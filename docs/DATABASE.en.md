@@ -4,7 +4,7 @@
 
 For: developers who maintain or extend OMPS.
 
-> The column lists are generated from the actual database (up to migration `2026_12_03_000017`: 67 tables, 714 columns); table and key column descriptions are written by hand. Update this file after changing the schema.
+> The column lists are generated from the actual database (up to migration `2026_12_07_000021`: 66 tables, 705 columns); table and key column descriptions are written by hand. Update this file after changing the schema.
 
 ## 1. Overview
 
@@ -128,9 +128,8 @@ erDiagram
 | Table | Purpose |
 |---|---|
 | [`notifications`](#notifications) | In-app notifications (the bell) |
-| [`notes`](#notes) | Notebook: private until submitted to the superior; locked after that; the superior may reply |
-| [`issues`](#issues) | Issued items: tips, documents (read only) and orders (complete and reply by a deadline) |
-| [`issue_recipients`](#issue-recipients) | Each recipient of an issued item: read, done, reply, reminders sent |
+| [`issues`](#issues) | Work items (v0.52, the notebook and issued items merged): written for oneself first (draft), then reported up (direction=up) or sent down (direction=down, read only or complete and reply by a deadline) |
+| [`issue_recipients`](#issue-recipients) | Each recipient of a work item: read, completed or commented, reply, times nudged |
 | [`reminder_rules`](#reminder-rules) | Reminder rules (one row per kind) |
 | [`reminder_triggers`](#reminder-triggers) | When a rule fires (how long before, time of day, weekday / day of month, repeat) |
 
@@ -819,7 +818,7 @@ Changes people submit to their own record, with the review result (data before /
 <a id="plans"></a>
 #### `plans`
 
-The plan tree (long-term, annual, quarter, month, week, day). level follows the dates; local_weight = share of the parent (%); period_key for period queries.
+The plan tree (long-term, annual, quarter, month, week, day). level follows the dates; sub-plans share their parent equally (1/n each, not stored); period_key for period queries.
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
@@ -838,7 +837,6 @@ The plan tree (long-term, annual, quarter, month, week, day). level follows the 
 | `end_date` | date |  |  |  |
 | `time_label_mode` | varchar(10) |  | auto | How the time is shown (auto / shortcut / custom text) |
 | `time_label_text` | varchar(20) | yes |  |  |
-| `local_weight` | decimal(6,2) |  | 100.00 | Share of the parent plan (%) |
 | `priority` | enum('high','medium','low') | yes |  |  |
 | `status` | enum('active','done','cancelled') |  | active | Status (values in the type) |
 | `owner_person_id` | bigint(20) unsigned | yes |  | Owner |
@@ -1046,57 +1044,39 @@ In-app notifications (the bell). One row per recipient; no text is stored, only 
 
 - Indexes: index `idx_biz`(biz_type,biz_id); index `idx_user_read`(user_id,read_at); primary `PRIMARY`(id); unique `uk_dedupe`(dedupe_key)
 
-<a id="notes"></a>
-#### `notes`
-
-Notebook: private until submitted to the superior; locked after that; the superior may reply.
-
-| Column | Type | Null | Default | Notes |
-|---|---|---|---|---|
-| `id` | bigint(20) unsigned AUTO_INCREMENT |  |  | Primary key, auto increment |
-| `org_id` | bigint(20) unsigned |  | 1 | Organization (always 1 for now; reserved for several units) |
-| `owner_id` | bigint(20) unsigned |  |  |  |
-| `title` | varchar(200) |  |  |  |
-| `body` | mediumtext | yes |  |  |
-| `plan_id` | bigint(20) unsigned | yes |  | Plan (plans.id) |
-| `status` | enum('private','submitted','read') |  | private | Status (values in the type) |
-| `submitted_to` | bigint(20) unsigned | yes |  | Submitted to (users.id) |
-| `submitted_at` | datetime | yes |  |  |
-| `read_at` | datetime | yes |  |  |
-| `reply` | text | yes |  | Superior's reply |
-| `created_at` | datetime |  |  | Created at |
-| `updated_at` | datetime | yes |  | Updated at |
-| `version` | int(10) unsigned |  | 1 | Optimistic lock: checked on save so two people do not overwrite each other |
-
-- Indexes: index `idx_owner`(owner_id,updated_at); index `idx_to`(submitted_to,status); primary `PRIMARY`(id)
-
 <a id="issues"></a>
 #### `issues`
 
-Issued items: tips, documents (read only) and orders (complete and reply by a deadline).
+Work items (v0.52, the notebook and issued items merged): written for oneself first (draft), then reported up (direction=up) or sent down (direction=down, read only or complete and reply by a deadline).
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
 | `id` | bigint(20) unsigned AUTO_INCREMENT |  |  | Primary key, auto increment |
 | `org_id` | bigint(20) unsigned |  | 1 | Organization (always 1 for now; reserved for several units) |
 | `sender_id` | bigint(20) unsigned |  |  |  |
-| `kind` | enum('tip','doc','order') |  |  | tip / doc / order |
+| `direction` | enum('up','down') | yes |  | up reported / down sent down; empty = not sent (draft) |
+| `kind` | enum('tip','doc','order') |  |  | tip / doc / order, classified by the system for message texts |
 | `title` | varchar(200) |  |  |  |
-| `body` | text | yes |  |  |
+| `body` | mediumtext | yes |  |  |
+| `plan_id` | bigint(20) unsigned | yes |  | Plan (plans.id) |
+| `source_id` | bigint(20) unsigned | yes |  | Forwarded from (issues.id) |
 | `need_reply` | tinyint(1) |  | 0 | Needs completion and a reply |
 | `due_at` | datetime | yes |  |  |
 | `remind_freq` | enum('auto','day','half','2h') |  | auto | Reminder frequency |
-| `status` | enum('active','withdrawn') |  | active | Status (values in the type) |
+| `status` | enum('draft','active','withdrawn') |  | draft | draft only me / active sent / withdrawn |
 | `withdrawn_at` | datetime | yes |  |  |
 | `overdue_told` | tinyint(1) |  | 0 |  |
+| `sent_at` | datetime | yes |  | Time sent (reminders count from here) |
 | `created_at` | datetime |  |  | Created at |
+| `updated_at` | datetime | yes |  | Updated at |
+| `version` | int(10) unsigned |  | 1 | Optimistic lock: checked on save so two people do not overwrite each other |
 
-- Indexes: index `idx_sender`(sender_id,created_at); index `idx_status_due`(status,due_at); primary `PRIMARY`(id)
+- Indexes: index `idx_sender`(sender_id,created_at); index `idx_source`(source_id); index `idx_status_due`(status,due_at); primary `PRIMARY`(id)
 
 <a id="issue-recipients"></a>
 #### `issue_recipients`
 
-Each recipient of an issued item: read, done, reply, reminders sent.
+Each recipient of a work item: read, completed or commented, reply, times nudged.
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
@@ -1104,8 +1084,8 @@ Each recipient of an issued item: read, done, reply, reminders sent.
 | `issue_id` | bigint(20) unsigned |  |  |  |
 | `user_id` | bigint(20) unsigned |  |  | Account (users.id) |
 | `read_at` | datetime | yes |  |  |
-| `done_at` | datetime | yes |  |  |
-| `reply` | text | yes |  |  |
+| `done_at` | datetime | yes |  | Completed and replied, or commented |
+| `reply` | text | yes |  | What was done, or the superior's comment |
 | `nudge_count` | int(10) unsigned |  | 0 | Times nudged |
 | `nudged_at` | datetime | yes |  |  |
 

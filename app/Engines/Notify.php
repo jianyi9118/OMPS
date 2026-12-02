@@ -17,8 +17,8 @@ class Notify
 {
     /** Every message type (language key notify.msg.<type>); i18n:check verifies each has a text. */
     const TYPES = array(
-        'perf_submitted', 'perf_approved', 'perf_edit_approved', 'perf_returned', 'change_submitted', 'change_approved', 'change_returned',
-        'staff_added', 'staff_moved_out', 'note_submitted', 'note_read', 'note_replied',
+        'perf_submitted', 'perf_approved', 'perf_edit_approved', 'perf_edited', 'perf_returned', 'change_submitted', 'change_approved', 'change_returned',
+        'staff_added', 'staff_moved_out', 'issue_reported', 'issue_up_read', 'issue_up_replied',
         'issue_sent_tip', 'issue_sent_doc', 'issue_sent_order', 'issue_nudge', 'issue_withdrawn', 'issue_done', 'issue_done_late', 'issue_overdue_list',
         'remind_issue_unread', 'remind_issue_due', 'remind_issue_overdue', 'remind_issue_interval', 'remind_perf_daily', 'remind_perf_period', 'remind_review', 'remind_change',
         'device_fault_reported', 'device_fault_assigned', 'device_fault_fixed', 'device_fault_cancelled', 'device_anomaly', 'remind_license',
@@ -190,7 +190,7 @@ class Notify
     }
 
     /**
-     * The superior a user reports to (notebook, design §10.7), decided by the system:
+     * The superior a user reports to (工作事项 上报, design §10.7), decided by the system:
      * member → head of their department (nearest department up the tree with a head who has an
      * account); department head → unit head; whole-unit roles have nobody above them.
      * When several unit heads exist, the first account is used.

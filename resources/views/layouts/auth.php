@@ -12,7 +12,7 @@ foreach (Lang::languages() as $l) {
     }
 }
 $theme = class_exists('Omps\\Modules\\Custom\\Services\\ThemeService') ? \Omps\Modules\Custom\Services\ThemeService::shell(null)
-    : array('mode' => 'auto', 'theme_attr' => '', 'classes' => '', 'css' => '', 'logo' => '');
+    : array('mode' => 'light', 'theme_attr' => 'light', 'classes' => '', 'css' => '', 'logo' => '');
 $boot = array('base' => Url::basePath(), 'rewrite' => Url::rewrite(), 'csrf' => $csrf, 'lang' => Lang::locale(), 'languages' => $langs, 'i18n' => Lang::pack(), 'user' => null);
 ?><!doctype html>
 <html lang="<?= e(Lang::locale()) ?>"<?= $theme['theme_attr'] !== '' ? ' data-theme="' . e($theme['theme_attr']) . '"' : '' ?>>

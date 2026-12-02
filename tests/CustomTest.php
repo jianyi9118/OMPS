@@ -195,6 +195,7 @@ class CustomTest extends TestCase
         $this->status(200, $this->request('POST', '/api/v1/me/theme', array('mode' => 'light')));
         $this->contains('data-theme="light"', $this->request('GET', '/', null, array(), array('Accept' => 'text/html'))->body, 'own choice wins');
         $this->status(422, $this->request('POST', '/api/v1/me/theme', array('mode' => 'pink')));
+        $this->status(422, $this->request('POST', '/api/v1/me/theme', array('mode' => 'auto')), 'no "follow the computer" any more');
 
         $png = tempnam(sys_get_temp_dir(), 'png');
         file_put_contents($png, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
@@ -219,7 +220,7 @@ class CustomTest extends TestCase
         $this->login($f['uSuper']['username']);
         $this->status(200, $this->request('PUT', '/api/v1/theme/banners', array('banners' => array())));
         $this->status(200, $this->request('DELETE', '/api/v1/theme/logo'));
-        $this->status(200, $this->request('PUT', '/api/v1/theme', array('primary' => 'blue', 'nav' => 'dark', 'top' => 'white', 'default' => 'auto')));
+        $this->status(200, $this->request('PUT', '/api/v1/theme', array('primary' => 'blue', 'nav' => 'dark', 'top' => 'white', 'default' => 'light')));
         $this->status(404, $this->request('GET', '/brand/logo'));
         $this->same(array(), Settings::get('login_banners'));
         $this->ok($this->auditCount('theme_changed') >= 2);

@@ -52,14 +52,14 @@ class ReportTest extends TestCase
         $long = $this->make(array('title' => '2026–2030 数字化建设规划', 'level' => 'long', 'start' => '2026-01-01', 'end' => '2030-12-31', 'assignees' => array($this->f['lead'])));
         $this->login($this->f['uLead']['username']);
         $annual = $this->make(array('title' => '2026 年度数字化建设计划', 'level' => 'annual', 'parent_id' => $long, 'start' => '2026-01-01', 'end' => '2026-12-31',
-            'weight' => 20, 'assignees' => array($this->f['wang'], $this->f['chen'])));
+            'assignees' => array($this->f['wang'], $this->f['chen'])));
         $this->login($this->f['uWang']['username']);
-        $q = $this->make(array('title' => '第四季度 · 联调与测试', 'level' => 'quarter', 'parent_id' => $annual, 'start' => '2026-10-01', 'end' => '2026-12-31', 'weight' => 50));
+        $q = $this->make(array('title' => '第四季度 · 联调与测试', 'level' => 'quarter', 'parent_id' => $annual, 'start' => '2026-10-01', 'end' => '2026-12-31'));
         $wk = $this->make(array('title' => '第 47 周', 'level' => 'week', 'parent_id' => $q, 'start' => '2026-11-16', 'end' => '2026-11-22'));
         $r1 = $this->submit($q, '60', '完成平台第一阶段验收');
         $this->submit($wk, '50', '未审核的周业绩');
         $this->login($this->f['uChen']['username']);
-        $nov = $this->make(array('title' => '11 月 · 设备登记', 'level' => 'month', 'parent_id' => $annual, 'start' => '2026-11-01', 'end' => '2026-11-30', 'weight' => 50));
+        $nov = $this->make(array('title' => '11 月 · 设备登记', 'level' => 'month', 'parent_id' => $annual, 'start' => '2026-11-01', 'end' => '2026-11-30'));
         $r2 = $this->submit($nov, '90', '完成 8 台办公电脑登记');
         $this->login($this->f['uLead']['username']);
         $this->status(200, $this->request('POST', '/api/v1/perf/reviews/approve', array('ids' => array($r1, $r2))));
@@ -78,7 +78,15 @@ class ReportTest extends TestCase
     {
         list($long, $annual, $q, $nov) = $this->data4();
         $this->login($this->f['uUnit']['username']);
+        // 生成报告 only shows it: nothing is stored until 保存 (generate)
+        $before = (int) DB::value('SELECT COUNT(*) FROM reports');
+        $pv = $this->request('POST', '/api/v1/reports/preview', array('start' => '2026-10-01', 'end' => '2026-11-30'));
+        $this->status(200, $pv, 'preview');
+        $this->same($before, (int) DB::value('SELECT COUNT(*) FROM reports'), 'a preview is not saved');
+        $this->status(422, $this->request('POST', '/api/v1/reports/preview', array('start' => '2026-12-01', 'end' => '2026-11-30')), 'same checks as generate');
         list($id, $d) = $this->gen(array('start' => '2026-10-01', 'end' => '2026-11-30'));
+        $this->same($before + 1, (int) DB::value('SELECT COUNT(*) FROM reports'), 'saved');
+        $this->same(json_encode($this->data($pv)['content']), json_encode($d['content']), 'the saved report is the one previewed');
         $c = $d['content'];
         $sec = null;
         foreach ($c['sections'] as $s) {
@@ -94,7 +102,7 @@ class ReportTest extends TestCase
         $this->same(array('完成平台第一阶段验收', '完成 8 台办公电脑登记'), array_map(function ($x) { return $x['done']; }, $ch['below']), 'results below, by date');
         $this->same(array('王晓', '陈静'), array_map(function ($x) { return $x['person']; }, $ch['below']));
         $this->notContains('未审核的周业绩', json_encode($c, JSON_UNESCAPED_UNICODE), 'approved results only');
-        $this->same(75.0, (float) $ch['progress'], 'annual completion = sub-plans by weight (60 and 90 at 50% each)');
+        $this->same(75.0, (float) $ch['progress'], 'annual completion = average of its sub-plans (60 and 90)');
         $this->same('', $d['title_custom']);
         $this->contains('2026-10-01', $d['title'], 'default title from the period');
 

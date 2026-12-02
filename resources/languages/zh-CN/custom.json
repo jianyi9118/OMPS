@@ -174,7 +174,6 @@
   "custom.tab.theme": "系统主题",
   "custom.tab.banner": "Banner 管理",
   "theme.switch": "浅色 / 深色",
-  "theme.mode.auto": "跟随电脑设置",
   "theme.mode.light": "浅色",
   "theme.mode.dark": "深色",
   "theme.primary": "主色调",
@@ -205,5 +204,7 @@
   "banner.enabled": "启用",
   "banner.caption": "图片文字（可不填）",
   "banner.empty": "没有登录页图片，登录页使用默认样式",
-  "banner.removed_hint": "保存后删除"
+  "banner.removed_hint": "保存后删除",
+  "theme.to_dark": "切换到深色",
+  "theme.to_light": "切换到浅色"
 }

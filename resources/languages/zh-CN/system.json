@@ -193,5 +193,6 @@
   "log.agent": "浏览器",
   "log.search": "搜索日志",
   "user.field.created_at": "创建时间",
-  "perm.action.leave": "请假申请"
+  "perm.action.leave": "请假申请",
+  "perm.action.send": "下发"
 }

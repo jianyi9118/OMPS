@@ -81,12 +81,14 @@
 
   function side(d) {
     var html = "";
-    html += sideCard(t("wb.todo"), d.todo_total ? link("/affairs/todo", O.esc(t("wb.all_n", { n: d.todo_total }))) : "",
-      d.todo.length ? d.todo.map(function (r) { return '<a href="' + O.esc(O.url(r.link)) + '">' + O.esc(t("todo.msg." + r.kind, r.params)) + "</a>"; }).join("") : '<span class="muted">' + O.esc(t("wb.no_todo")) + "</span>");
-    html += sideCard(t("wb.notices"), link("/affairs/notifications", O.esc(t("wb.all"))),
-      d.notices.length ? d.notices.map(function (n) {
-        return '<a href="' + O.esc(O.url(n.link || "/affairs/notifications")) + '"' + (n.read ? ' class="muted"' : "") + ">" + O.esc(O.notifyText(n)) + ' <span class="muted" style="font-size:11.5px">' + O.esc(O.ago(n.at)) + "</span></a>";
-      }).join("") : '<span class="muted">' + O.esc(t("wb.no_notices")) + "</span>");
+    // 待办与通知: to-dos on top, new notices below
+    html += sideCard(t("wb.inbox"), link("/affairs/inbox", O.esc(t("wb.all"))),
+      '<div class="wb-sub">' + O.esc(t("wb.todo_n", { n: d.todo_total || 0 })) + "</div>" +
+      (d.todo.length ? d.todo.map(function (r) { return '<a href="' + O.esc(O.url(r.link)) + '">' + O.esc(t("todo.msg." + r.kind, r.params)) + "</a>"; }).join("") : '<span class="muted">' + O.esc(t("wb.no_todo")) + "</span>") +
+      '<div class="wb-sub">' + O.esc(t("wb.notices_n", { n: d.notices_total || 0 })) + "</div>" +
+      (d.notices.length ? d.notices.map(function (n) {
+        return '<a href="' + O.esc(O.url(n.link || "/affairs/inbox?tab=note")) + '">' + O.esc(O.notifyText(n)) + ' <span class="muted" style="font-size:11.5px">' + O.esc(O.ago(n.at)) + "</span></a>";
+      }).join("") : '<span class="muted">' + O.esc(t("wb.no_notices")) + "</span>"));
     if (d.devices) {
       html += sideCard(t("wb.devices"), "", '<div class="wb-mini">' +
         link("/device/archive", '<span class="k">' + O.esc(t("home.devices")) + '</span><b>' + d.devices.total + "</b>") +

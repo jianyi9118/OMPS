@@ -194,14 +194,13 @@ class WorkbenchService
             return $la !== $lb ? $la - $lb : ($a['dept'] === $b['dept'] ? $a['id'] - $b['id'] : strcmp($a['dept'], $b['dept']));
         });
 
-        // right column: to-dos, latest notices, devices
-        if (class_exists('Omps\Modules\Affairs\Services\TodoService')) {
-            $todo = \Omps\Modules\Affairs\Services\TodoService::build($user);
-            $out['todo'] = array_slice($todo['rows'], 0, 5);
-            $out['todo_total'] = count($todo['rows']);
-            foreach (DB::table('notifications')->where('user_id', (int) $user['id'])->orderBy('id', 'DESC')->limit(5)->get() as $n) {
-                $out['notices'][] = \Omps\Modules\Affairs\Services\NotificationService::present($n);
-            }
+        // right column: 待办与通知 (to-dos, then new notices), devices
+        if (class_exists('Omps\Modules\Affairs\Services\NotificationService')) {
+            $box = \Omps\Modules\Affairs\Services\NotificationService::inbox($user);
+            $out['todo'] = array_slice($box['rows'], 0, 5);
+            $out['todo_total'] = count($box['rows']);
+            $out['notices'] = \Omps\Modules\Affairs\Services\NotificationService::newNotices((int) $user['id'], $box['keys'], 5);
+            $out['notices_total'] = $box['counts']['notify'];
         }
         if (class_exists('Omps\Modules\Device\Services\DeviceService') && Permission::can($user, 'device.view')) {
             $q = DB::table('devices d')->active()->where('d.run_status', '<>', 'scrapped');

@@ -43,9 +43,9 @@ class PerformanceTest extends TestCase
         $long = $this->make(array('title' => '2026–2030 数字化建设规划', 'level' => 'long', 'start' => '2026-01-01', 'end' => '2030-12-31', 'assignees' => array($this->f['lead'])));
         $this->login($this->f['uLead']['username']);
         $annual = $this->make(array('title' => '2026 年度数字化建设计划', 'level' => 'annual', 'parent_id' => $long, 'start' => '2026-01-01', 'end' => '2026-12-31',
-            'weight' => 20, 'assignees' => array($this->f['wang'], $this->f['chen'])));
+            'assignees' => array($this->f['wang'], $this->f['chen'])));
         $this->login($this->f['uWang']['username']);
-        $q = $this->make(array('title' => '第四季度 · 联调与测试', 'level' => 'quarter', 'parent_id' => $annual, 'start' => '2026-10-01', 'end' => '2026-12-31', 'weight' => 50));
+        $q = $this->make(array('title' => '第四季度 · 联调与测试', 'level' => 'quarter', 'parent_id' => $annual, 'start' => '2026-10-01', 'end' => '2026-12-31'));
         $m = $this->make(array('title' => '11 月 · 汇总与报表', 'level' => 'month', 'parent_id' => $q, 'start' => '2026-11-01', 'end' => '2026-11-30'));
         return array($long, $annual, $q, $m);
     }
@@ -108,7 +108,7 @@ class PerformanceTest extends TestCase
         $tree = $this->rows('tree');
         $this->same(40.0, (float) $tree[$q]['progress'], 'approved %');
         $this->same(0.0, (float) $tree[$m]['progress'], 'month not written');
-        $this->same(40.0, (float) $tree[$annual]['progress'], 'parent from sub-plans by weight');
+        $this->same(40.0, (float) $tree[$annual]['progress'], 'parent from its sub-plans');
         $this->same(40.0, (float) $tree[$long]['progress'], 'up to the long-term plan');
 
         // the suggested % for 王晓 on the annual plan comes from his own sub-plans
@@ -186,6 +186,51 @@ class PerformanceTest extends TestCase
         $view = $this->data($this->request('GET', '/api/v1/perf/plans/' . $m));
         $this->same(true, $view['rows'][0]['shown']['approved_only'], 'others see the approved text while a new draft exists');
         $this->same('报表完成', $view['rows'][0]['shown']['done']);
+    }
+
+    /** A superior corrects a person's result in "Plans & results": the state stays, the person is told, history and log keep it. */
+    public function testSuperiorEditsResults()
+    {
+        list($long, $annual, $q, $m) = $this->chain();
+        $this->status(200, $this->save($m, array('progress' => '20', 'done' => '草稿')));
+        $rid = $this->reportId($m, $this->f['wang']);
+        $this->login($this->f['uLead']['username']);
+        $this->status(409, $this->request('PUT', '/api/v1/perf/reports/' . $rid, array('progress' => '30', 'done' => '改草稿')), 'a draft is still the person\'s own');
+
+        $this->login($this->f['uWang']['username']);
+        $this->status(200, $this->save($m, array('progress' => '60', 'done' => '报表初稿', 'submit' => true)));
+        $this->login($this->f['uLead']['username']);
+        $this->status(200, $this->request('POST', '/api/v1/perf/reviews/approve', array('ids' => array($rid))));
+        $mine = function ($rows, $pid) { return array_values(array_filter($rows, function ($x) use ($pid) { return $x['person_id'] === $pid; }))[0]; };
+        $row = $mine($this->data($this->request('GET', '/api/v1/perf/plans/' . $m))['rows'], $this->f['wang']);
+        $this->ok($row['can_edit'], 'the head may edit the member\'s approved result');
+        $r = $this->request('PUT', '/api/v1/perf/reports/' . $rid, array('progress' => '70', 'done' => '报表初稿，已补充图表', 'version' => $row['version']));
+        $this->status(200, $r);
+        $this->ok($this->data($r)['changed']);
+        $db = DB::table('performance_reports')->find($rid);
+        $this->same('approved', (string) $db['status'], 'the state stays');
+        $this->same(70.0, (float) $db['appr_progress'], 'the approved copy follows, so reports use it');
+        $this->same('报表初稿，已补充图表', (string) $db['appr_content']);
+        $this->same(1, (int) $db['reviewer_edited']);
+        $kinds = DB::table('performance_versions')->where('report_id', $rid)->orderBy('version_no')->pluck('kind');
+        $this->same('edit', end($kinds), 'history');
+        $this->ok($this->auditCount('perf_edited') >= 1, 'log');
+        $this->same(1, (int) DB::value('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND type = ? AND biz_id = ?', array($this->f['uWang']['id'], 'perf_edited', $rid)), 'the member is told');
+        $this->status(409, $this->request('PUT', '/api/v1/perf/reports/' . $rid, array('progress' => '71', 'done' => '旧版本', 'version' => $row['version'])), 'stale');
+        $r = $this->request('PUT', '/api/v1/perf/reports/' . $rid, array('progress' => '70', 'done' => '报表初稿，已补充图表'));
+        $this->same(false, $this->data($r)['changed'], 'nothing changed: no message, no log');
+        $this->same(1, (int) DB::value('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND type = ? AND biz_id = ?', array($this->f['uWang']['id'], 'perf_edited', $rid)));
+
+        // the member sees the new text; members cannot edit others, nobody edits their own here
+        $this->login($this->f['uWang']['username']);
+        $d = $this->data($this->request('GET', '/api/v1/perf/plans/' . $m . '/mine'));
+        $this->same('报表初稿，已补充图表', $d['report']['done']);
+        $this->same(false, $mine($this->data($this->request('GET', '/api/v1/perf/plans/' . $m))['rows'], $this->f['wang'])['can_edit']);
+        $this->login($this->f['uChen']['username']);
+        $this->status(403, $this->request('PUT', '/api/v1/perf/reports/' . $rid, array('progress' => '10', 'done' => '别人的')));
+        // a head of another department cannot reach it
+        $this->login($this->f['uZhou']['username']);
+        $this->status(404, $this->request('PUT', '/api/v1/perf/reports/' . $rid, array('progress' => '10', 'done' => '别部门的')));
     }
 
     public function testBatchFilesDeleteAndSearch()
@@ -481,12 +526,30 @@ class PerformanceTest extends TestCase
         $this->same(array('annual', 'pending', true), array($mine['rows'][0]['kind'], $mine['rows'][0]['status'], $mine['rows'][0]['applied']));
         $this->ok($this->notified($f['uLead']['id'], 'leave_applied', $lid) >= 1, 'leader told');
         $this->status(403, $this->request('POST', '/api/v1/perf/leaves/' . $lid . '/approve', array()), 'members do not approve');
+        $this->status(403, $this->request('GET', '/org/leaves', null, array(), array('Accept' => 'text/html')), 'members have no 请假管理');
         $this->login($f['uLead']['username']);
         $this->same($exp, $this->figures($q0, $f['wang'])['day']['expected'], 'pending leave not counted');
         $l = $this->data($this->request('GET', '/api/v1/perf/leaves', null, array('status' => 'pending')));
         $this->same(array(1, 1), array($l['pending'], $l['total']));
         $kinds = array_map(function ($x) { return $x['kind']; }, $this->data($this->request('GET', '/api/v1/todo'))['rows']);
         $this->ok(in_array('leave_review', $kinds, true), 'in the to-do list');
+        // 请假管理 is under 组织与人员管理 (v0.54); messages, to-dos and the old address lead there
+        $todoLink = '';
+        foreach ($this->data($this->request('GET', '/api/v1/todo'))['rows'] as $row) {
+            if ($row['kind'] === 'leave_review') {
+                $todoLink = $row['link'];
+            }
+        }
+        $this->same('/org/leaves?id=' . $lid, $todoLink);
+        $this->same('/org/leaves?id=' . $lid, (string) DB::value("SELECT link FROM notifications WHERE type = 'leave_applied' AND biz_id = ? LIMIT 1", array($lid)));
+        $page = $this->request('GET', '/org/leaves', null, array(), array('Accept' => 'text/html'));
+        $this->status(200, $page, 'leaders open 请假管理');
+        $this->contains('leavemgr.js', $page->body);
+        $this->contains('请假管理', $page->body, 'menu item');
+        $this->notContains('leaves.js', $this->request('GET', '/performance/review', null, array(), array('Accept' => 'text/html'))->body, 'no longer a sub-page of 审核与统计');
+        $old = $this->request('GET', '/performance/review', null, array('view' => 'leaves', 'id' => (string) $lid), array('Accept' => 'text/html'));
+        $this->status(302, $old, 'the old address redirects');
+        $this->contains('leaves', $old->headers['Location']);
         $this->login($f['uZhou']['username']);
         $this->status(404, $this->request('POST', '/api/v1/perf/leaves/' . $lid . '/approve', array()), 'another department');
 

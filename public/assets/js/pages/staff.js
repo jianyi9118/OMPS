@@ -5,8 +5,9 @@
   var view = document.getElementById("view");
   var qs = new URLSearchParams(window.location.search);
   // list filters live on state; the transfer records (ts) and the review list (rs) keep their own
-  var state = { tab: qs.get("tab") === "review" ? 2 : 0, dept_id: qs.get("dept_id") || "", status: "", unassigned: qs.get("unassigned") === "1" ? 1 : "", page: 1 };
-  var ts = { type: "", page: 1 }, rs = { status: "pending", page: 1 };
+  var state = O.keep("staff", { tab: qs.get("tab") === "review" ? 2 : 0, dept_id: qs.get("dept_id") || "", status: "", unassigned: qs.get("unassigned") === "1" ? 1 : "", page: 1 },
+    { tab: "tab", dept_id: "dept_id", unassigned: "unassigned" });
+  var ts = O.keep("staff-transfers", { type: "", page: 1 }), rs = O.keep("staff-reviews", { status: "pending", page: 1 });
   var pmeta = null;
   var meta = null;
   // a jump (to-do, notification): the person or the change request to flash once its list is loaded
@@ -302,7 +303,8 @@
   /* ---------- import ---------- */
   function importView() {
     var body = document.getElementById("s_body");
-    body.innerHTML = '<div class="card"><div class="card-h">' + O.esc(t("import.title")) + '</div><div class="card-b" style="display:grid;gap:12px">' +
+    // the sub-page tab already says 批量导入: no heading repeating it
+    body.innerHTML = '<div class="card"><div class="card-b" style="display:grid;gap:12px">' +
       '<div class="steps"><span class="on">1 ' + O.esc(t("import.step1")) + "</span><span>2 " + O.esc(t("import.step2")) + "</span><span>3 " + O.esc(t("import.step3")) + "</span></div>" +
       '<p class="muted" style="margin:0">' + O.esc(t("import.intro")) + "</p>" +
       '<div><a class="btn" href="' + O.esc(O.url("/api/v1/staff-import/template")) + '">' + O.icon("download", 14) + " " + O.esc(t("import.template")) + '</a> <button type="button" class="btn pri" id="i_pick">' +

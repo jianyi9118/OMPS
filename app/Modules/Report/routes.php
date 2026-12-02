@@ -7,6 +7,7 @@ $router->group(array('perm' => 'report.view'), function ($r) use ($c) {
     $r->get('/reports', $c . 'page');
     $r->get('/api/v1/reports/meta', $c . 'meta');
     $r->get('/api/v1/reports', $c . 'index');
+    $r->post('/api/v1/reports/preview', $c . 'preview');
     $r->post('/api/v1/reports/generate', $c . 'generate');
     $r->post('/api/v1/reports/manual', $c . 'createManual');
     $r->get('/api/v1/reports/{id}', $c . 'show');

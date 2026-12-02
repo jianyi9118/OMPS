@@ -370,7 +370,7 @@ class LeaveService
             array('kind' => $v['kind'], 'start' => $v['start'], 'end' => $v['end']), $req->ip());
         if (!$auto) {
             Notify::send(Notify::reviewersOf('perf.audit', $person), 'leave_applied', array('name' => (string) $person['name'], 'kind' => array('t' => 'leave.kind.' . $v['kind']),
-                'start' => $v['start'], 'end' => $v['end']), '/performance/review?view=leaves&id=' . $lid, 'person_leave', $lid, $req->userId());
+                'start' => $v['start'], 'end' => $v['end']), '/org/leaves?id=' . $lid, 'person_leave', $lid, $req->userId());
         }
         return array('id' => $lid, 'status' => $auto ? 'approved' : 'pending');
     }

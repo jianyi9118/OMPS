@@ -23,8 +23,9 @@ use Omps\Modules\Plan\Services\PlanService;
  *  - The last approved values are kept in appr_*; progress and reports use only those, so a person
  *    can update an approved result and the old approval stays valid until the new one is approved.
  *  - Completion of a plan = average over its assignees of (approved % of that person, or the
- *    weighted completion of the sub-plans when the person has no approved result yet, else 0).
- *    Sub-plans are weighted by local_weight; a parent is never counted twice.
+ *    completion of the sub-plans when the person has no approved result yet, else 0).
+ *    Sub-plans share their parent equally (design §08): n sub-plans count 1/n each, so adding one
+ *    re-divides at once. A parent is never counted twice.
  */
 class PerformanceService
 {
@@ -76,17 +77,11 @@ class PerformanceService
             $memo[$id] = 0.0;
             $roll = null;
             if (!empty($kids[$id])) {
-                $sw = 0.0;
                 $sum = 0.0;
-                $plain = 0.0;
                 foreach ($kids[$id] as $k) {
-                    $w = (float) $plans[$k]['local_weight'];
-                    $v = $calc($k);
-                    $sw += $w;
-                    $sum += $w * $v;
-                    $plain += $v;
+                    $sum += $calc($k);
                 }
-                $roll = $sw > 0 ? $sum / $sw : $plain / count($kids[$id]);
+                $roll = $sum / count($kids[$id]);
             }
             $as = $plans[$id]['assignees'];
             if (!$as) {
@@ -113,7 +108,7 @@ class PerformanceService
     }
 
     /**
-     * Suggested completion for a person on a plan: own sub-plans weighted by their share, each counted
+     * Suggested completion for a person on a plan: the average of their own sub-plans, each counted
      * with the person's latest % (drafts included: it is their own figure) or, failing that, its own
      * suggestion. null when the person has no sub-plans here.
      */
@@ -130,9 +125,7 @@ class PerformanceService
             if (!$mine || $depth > 12) {
                 return null;
             }
-            $sw = 0.0;
             $sum = 0.0;
-            $plain = 0.0;
             foreach ($mine as $k) {
                 $r = isset($reports[$k][$personId]) ? $reports[$k][$personId] : null;
                 if ($r !== null && $r['progress'] !== null) {
@@ -141,12 +134,9 @@ class PerformanceService
                     $sub = $walk($k, $depth + 1);
                     $v = $sub === null ? 0.0 : $sub;
                 }
-                $w = (float) $plans[$k]['local_weight'];
-                $sw += $w;
-                $sum += $w * $v;
-                $plain += $v;
+                $sum += $v;
             }
-            return round($sw > 0 ? $sum / $sw : $plain / count($mine), 1);
+            return round($sum / count($mine), 1);
         };
         return $walk((int) $planId, 0);
     }
@@ -557,12 +547,14 @@ class PerformanceService
         list($p, $plans) = PlanService::find($req, $planId);
         $reports = self::byPlans(array((int) $p['id']));
         $people = self::personRows($p['assignees']);
+        $audit = Permission::can($req->user, 'perf.audit') && Permission::scope($req->user) !== 'self';
         $out = array();
         foreach ($p['assignees'] as $pid) {
             $r = isset($reports[(int) $p['id']][$pid]) ? $reports[(int) $p['id']][$pid] : null;
             $own = self::isMe($req->user, $pid);
             $row = array('person_id' => $pid, 'person' => isset($people[$pid]) ? $people[$pid]['name'] : '', 'status' => $r ? (string) $r['status'] : 'none', 'own' => $own,
-                'shown' => null, 'files' => array(), 'submitted_at' => '', 'reviewed_at' => '', 'comment' => '', 'score' => null, 'edited' => false, 'id' => $r ? (int) $r['id'] : null);
+                'shown' => null, 'files' => array(), 'submitted_at' => '', 'reviewed_at' => '', 'comment' => '', 'score' => null, 'edited' => false, 'id' => $r ? (int) $r['id'] : null,
+                'can_edit' => false, 'version' => $r ? (int) $r['version'] : null);
             if ($r && isset($people[$pid]) && self::maySee($req->user, $people[$pid])) {
                 $row['shown'] = self::shown($r, $own);
                 if ($row['shown'] !== null) {
@@ -572,6 +564,8 @@ class PerformanceService
                     $row['comment'] = str_or_empty($r['review_comment']);
                     $row['score'] = self::num($r['score']);
                     $row['edited'] = (int) $r['reviewer_edited'] === 1;
+                    // a superior may correct a result that reached them (not a draft: that is still the person's own)
+                    $row['can_edit'] = !$own && $audit && in_array((string) $r['status'], self::SUPERIOR_EDITABLE, true);
                 }
             }
             $out[] = $row;
@@ -796,6 +790,47 @@ class PerformanceService
         Audit::change($req, 'perf', $edited ? 'perf_edit_approved' : 'perf_approved', 'performance', (int) $r['id'], $r['person_name'] . ' · ' . $r['plan_title'], $b, $a);
         self::tellPerson($req, $r, $edited ? 'perf_edit_approved' : 'perf_approved');
         return array('ok' => true);
+    }
+
+    /** Results a superior may edit in place (their state stays). */
+    const SUPERIOR_EDITABLE = array('submitted', 'approved', 'returned');
+
+    /**
+     * A superior edits a person's result in "Plans & results": the state stays (an approved result keeps its approval with
+     * the new text, so reports use it at once); the person is told, the history and the log keep before and after.
+     */
+    public static function superiorEdit(Request $req, $id, array $in)
+    {
+        $r = self::reviewTarget($req, $id, self::SUPERIOR_EDITABLE);
+        $v = self::validate($in, true);
+        if (isset($v['version']) && $v['version'] !== null && (int) $v['version'] !== (int) $r['version']) {
+            throw HttpException::conflict('error.stale');
+        }
+        $before = array('progress' => (string) self::num($r['progress']), 'done' => str_or_empty($r['done_content']), 'problems' => str_or_empty($r['problems']), 'next' => str_or_empty($r['next_steps']));
+        $after = array('progress' => (string) self::num($v['progress']), 'done' => (string) $v['done'], 'problems' => (string) self::val($v, 'problems'), 'next' => (string) self::val($v, 'next'));
+        list($b, $a) = Audit::diff($before, $after);
+        if (!$a) {
+            return array('ok' => true, 'changed' => false);
+        }
+        $uid = $req->userId();
+        $data = array('progress' => self::val($v, 'progress'), 'done_content' => self::val($v, 'done'), 'problems' => self::val($v, 'problems'),
+            'next_steps' => self::val($v, 'next'), 'reviewer_edited' => 1, 'updated_at' => now(), 'updated_by' => $uid);
+        if ((string) $r['status'] === 'approved') {
+            $data = array_merge($data, array('appr_progress' => $data['progress'], 'appr_content' => $data['done_content'], 'appr_problems' => $data['problems'], 'appr_next' => $data['next_steps']));
+        }
+        DB::transaction(function () use ($r, $data, $uid) {
+            if (DB::table('performance_reports')->where('id', (int) $r['id'])->where('status', (string) $r['status'])->where('version', (int) $r['version'])->increment('version', 1, $data) === 0) {
+                throw HttpException::conflict('error.stale');
+            }
+            self::addVersion((int) $r['id'], 'edit', $uid);
+        });
+        Audit::change($req, 'perf', 'perf_edited', 'performance', (int) $r['id'], $r['person_name'] . ' · ' . $r['plan_title'], $b, $a);
+        $to = Notify::userOfPerson((int) $r['person_id']);
+        if ($to !== null) {
+            Notify::send(array($to), 'perf_edited', array('by' => $req->user['name'], 'title' => (string) $r['plan_title']),
+                '/plans/mine?plan=' . (int) $r['plan_id'], 'performance', (int) $r['id'], $uid);
+        }
+        return array('ok' => true, 'changed' => true);
     }
 
     /** Return submitted (or approved) results with a reason; an approved result loses its approval. */

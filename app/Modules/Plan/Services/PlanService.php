@@ -349,7 +349,7 @@ class PlanService
         return array(
             'id' => (int) $p['id'], 'parent_id' => int_or_null($p['parent_id']), 'depth' => $depth, 'level' => (string) $p['level'], 'title' => (string) $p['title'],
             'dept_id' => int_or_null($p['dept_id']), 'dept' => str_or_empty($p['dept_name']), 'start' => (string) $p['start_date'], 'end' => (string) $p['end_date'],
-            'tl_mode' => (string) $p['time_label_mode'], 'tl_text' => str_or_empty($p['time_label_text']), 'weight' => (float) $p['local_weight'],
+            'tl_mode' => (string) $p['time_label_mode'], 'tl_text' => str_or_empty($p['time_label_text']),
             'priority' => str_or_empty($p['priority']), 'status' => (string) $p['status'], 'owner' => str_or_empty($p['owner_name']),
             'owner_person_id' => int_or_null($p['owner_person_id']), 'assignees' => $p['assignees'], 'assignee_names' => $p['assignee_names'],
             'assignee_depts' => isset($p['assignee_depts']) ? $p['assignee_depts'] : array(),
@@ -551,10 +551,10 @@ class PlanService
             array_unshift($path, array('id' => (int) $q['id'], 'title' => (string) $q['title'], 'level' => (string) $q['level'], 'visible' => isset($vis[(int) $q['id']])));
         }
         $children = array();
-        $sum = 0.0;
+        $count = 0;
         foreach ($plans as $k) {
             if ((int) $k['parent_id'] === (int) $p['id'] && $k['parent_id'] !== null) {
-                $sum += (float) $k['local_weight'];
+                $count++;
                 if (isset($vis[(int) $k['id']])) {
                     $children[] = self::present($k, $req->user, 1, false);
                 }
@@ -568,7 +568,8 @@ class PlanService
         $out['period_key'] = (string) $p['period_key'];
         $out['path'] = $path;
         $out['children'] = $children;
-        $out['children_weight'] = round($sum, 2);
+        // every sub-plan counts the same share of this plan's completion (design §08)
+        $out['children_count'] = $count;
         $out['parent'] = $parent ? array('id' => (int) $parent['id'], 'title' => (string) $parent['title'], 'start' => (string) $parent['start_date'], 'end' => (string) $parent['end_date']) : null;
         $out['version'] = (int) $p['version'];
         $out['custom'] = \Omps\Engines\CustomFields::block('plan', (int) $p['id']);
@@ -634,7 +635,7 @@ class PlanService
         $rules = array(
             'title' => 'required|string|max:150', 'start' => 'required|date', 'end' => 'required|date',
             'tl_mode' => 'nullable|in:' . implode(',', self::TL_MODES), 'tl_text' => 'nullable|string|max:20',
-            'weight' => array('nullable', 'string', 'regex:/^\d{1,3}(\.\d{1,2})?$/'), 'priority' => 'nullable|in:high,medium,low',
+            'priority' => 'nullable|in:high,medium,low',
             'goal' => 'nullable|string|max:5000', 'content' => 'nullable|string|max:5000', 'assignees' => 'nullable|array',
             'kind' => 'nullable|in:auto,project,period',
         );
@@ -642,19 +643,13 @@ class PlanService
             $rules['parent_id'] = 'nullable|int';
             $rules['dept_id'] = 'nullable|int';
         }
-        if (isset($in['weight']) && (is_int($in['weight']) || is_float($in['weight']))) {
-            $in['weight'] = (string) $in['weight'];
-        }
         $v = Validator::check($in, $rules, array('title' => 'plan.field.title', 'start' => 'plan.field.start', 'end' => 'plan.field.end', 'tl_text' => 'plan.field.tl_text',
-            'weight' => 'plan.field.weight', 'priority' => 'plan.field.priority', 'goal' => 'plan.field.goal', 'content' => 'plan.field.content',
+            'priority' => 'plan.field.priority', 'goal' => 'plan.field.goal', 'content' => 'plan.field.content',
             'assignees' => 'plan.field.assignees'));
         if ($v['end'] < $v['start']) {
             throw ValidationException::field('end', 'plan.err.end_before_start');
         }
         $v['level'] = self::levelOf($v['start'], $v['end']);
-        if (isset($v['weight']) && $v['weight'] !== null && (float) $v['weight'] > 100) {
-            throw ValidationException::field('weight', 'validation.max_num', array('field' => __('plan.field.weight'), 'max' => 100));
-        }
         $mode = isset($v['tl_mode']) && $v['tl_mode'] !== null ? $v['tl_mode'] : 'auto';
         $text = isset($v['tl_text']) && $v['tl_text'] !== null ? trim((string) $v['tl_text']) : '';
         if ($mode === 'text' && $text === '') {
@@ -694,7 +689,7 @@ class PlanService
         return $code;
     }
 
-    /** Notes shown after saving: dates outside the parent, sibling weights not adding up to 100%. */
+    /** Notes shown after saving: dates outside the parent. */
     private static function warnings($planId)
     {
         $w = array();
@@ -703,10 +698,6 @@ class PlanService
             $par = DB::table('plans')->find((int) $p['parent_id']);
             if ($par && ($p['start_date'] < $par['start_date'] || $p['end_date'] > $par['end_date'])) {
                 $w[] = __('plan.warn.outside_parent', array('title' => $par['title'], 'start' => $par['start_date'], 'end' => $par['end_date']));
-            }
-            $sum = (float) DB::value('SELECT COALESCE(SUM(local_weight), 0) FROM plans WHERE parent_id = ? AND deleted_at IS NULL', array((int) $p['parent_id']));
-            if (abs($sum - 100) > 0.01) {
-                $w[] = __('plan.warn.weights', array('sum' => rtrim(rtrim(number_format($sum, 2, '.', ''), '0'), '.')));
             }
         }
         return $w;
@@ -756,25 +747,15 @@ class PlanService
             }
             $assignees = array((int) $c['person']);
         }
-        if ($parent) {
-            if (isset($v['weight']) && $v['weight'] !== null && $v['weight'] !== '') {
-                $weight = (float) $v['weight'];
-            } else {
-                $used = (float) DB::value('SELECT COALESCE(SUM(local_weight), 0) FROM plans WHERE parent_id = ? AND deleted_at IS NULL', array((int) $parent['id']));
-                $weight = max(0, 100 - $used);
-            }
-        } else {
-            $weight = 100;
-        }
         $kind = self::kindToStore(isset($v['kind']) ? $v['kind'] : null, self::kindAuto($v['start'], $v['end'], $parent));
         $uid = $req->userId();
-        $id = DB::transaction(function () use ($v, $parent, $dept, $assignees, $weight, $c, $uid, $cfValues, $kind) {
+        $id = DB::transaction(function () use ($v, $parent, $dept, $assignees, $c, $uid, $cfValues, $kind) {
             $id = DB::table('plans')->insert(array(
                 'org_id' => (int) config('app.org_id', 1), 'parent_id' => $parent ? (int) $parent['id'] : null, 'dept_id' => $dept, 'level' => $v['level'], 'kind' => $kind,
                 'period_key' => self::periodKey($v['level'], $v['start'], $v['end']), 'code' => self::newCode(), 'title' => $v['title'],
                 'goal' => isset($v['goal']) ? $v['goal'] : null, 'content' => isset($v['content']) ? $v['content'] : null,
                 'start_date' => $v['start'], 'end_date' => $v['end'], 'time_label_mode' => $v['tl_mode'], 'time_label_text' => $v['tl_text'],
-                'local_weight' => $weight, 'priority' => isset($v['priority']) ? $v['priority'] : null, 'status' => 'active',
+                'priority' => isset($v['priority']) ? $v['priority'] : null, 'status' => 'active',
                 'owner_person_id' => $c['person'], 'created_at' => now(), 'created_by' => $uid,
             ));
             DB::table('plan_paths')->insert(array('ancestor_id' => $id, 'descendant_id' => $id, 'depth' => 0));
@@ -788,7 +769,7 @@ class PlanService
             return $id;
         });
         Audit::change($req, 'plan', 'plan_created', 'plan', $id, $v['title'], null, array('level' => $v['level'], 'parent' => $parent ? $parent['title'] : null,
-            'start' => $v['start'], 'end' => $v['end'], 'weight' => $weight, 'assignees' => self::names($assignees), 'kind' => $kind === null ? 'auto' : $kind));
+            'start' => $v['start'], 'end' => $v['end'], 'assignees' => self::names($assignees), 'kind' => $kind === null ? 'auto' : $kind));
         return array('id' => $id, 'warnings' => self::warnings($id));
     }
 
@@ -814,9 +795,6 @@ class PlanService
         $upd = array('title' => $v['title'], 'start_date' => $v['start'], 'end_date' => $v['end'], 'time_label_mode' => $v['tl_mode'], 'time_label_text' => $v['tl_text'],
             'level' => $v['level'], 'period_key' => self::periodKey($v['level'], $v['start'], $v['end']), 'priority' => isset($v['priority']) ? $v['priority'] : null,
             'goal' => isset($v['goal']) ? $v['goal'] : null, 'content' => isset($v['content']) ? $v['content'] : null, 'updated_at' => now(), 'updated_by' => $req->userId());
-        if ($p['parent_id'] !== null && isset($v['weight']) && $v['weight'] !== null && $v['weight'] !== '') {
-            $upd['local_weight'] = (float) $v['weight'];
-        }
         if (isset($v['kind']) && $v['kind'] !== null) {
             $par = $p['parent_id'] !== null && isset($all[(int) $p['parent_id']]) ? $all[(int) $p['parent_id']] : null;
             $upd['kind'] = self::kindToStore($v['kind'], self::kindAuto($v['start'], $v['end'], $par));
@@ -857,10 +835,10 @@ class PlanService
             }
         }
         $before = array('title' => $p['title'], 'start' => $p['start_date'], 'end' => $p['end_date'], 'tl_mode' => $p['time_label_mode'], 'tl_text' => $p['time_label_text'],
-            'weight' => (string) (float) $p['local_weight'], 'goal' => $p['goal'], 'content' => $p['content'], 'priority' => $p['priority'], 'assignees' => implode(',', self::names($p['assignees'])),
+            'goal' => $p['goal'], 'content' => $p['content'], 'priority' => $p['priority'], 'assignees' => implode(',', self::names($p['assignees'])),
             'kind' => $p['kind'] === null ? 'auto' : (string) $p['kind']);
         $after = array('title' => $upd['title'], 'start' => $upd['start_date'], 'end' => $upd['end_date'], 'tl_mode' => $upd['time_label_mode'], 'tl_text' => $upd['time_label_text'],
-            'weight' => isset($upd['local_weight']) ? (string) (float) $upd['local_weight'] : $before['weight'], 'goal' => $upd['goal'], 'content' => $upd['content'],
+            'goal' => $upd['goal'], 'content' => $upd['content'],
             'priority' => $upd['priority'], 'assignees' => $newAssignees !== null ? implode(',', self::names($newAssignees)) : $before['assignees'],
             'kind' => array_key_exists('kind', $upd) ? ($upd['kind'] === null ? 'auto' : $upd['kind']) : $before['kind']);
         list($b, $a) = Audit::diff($before, $after);

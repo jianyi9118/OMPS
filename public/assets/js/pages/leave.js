@@ -4,7 +4,7 @@
   var O = window.OMPS, t = O.t;
   var view = document.getElementById("view");
   var STATUS_PILL = { pending: "info", approved: "ok", rejected: "bad", withdrawn: "" };
-  var st = { kind: "", status: "", page: 1, only: 0 };
+  var st = O.keep("leave", { kind: "", status: "", page: 1, only: 0 });
   var data = null;
   // jump from a notification: flash that row (design §17)
   var focusId = +O.qs("id") || 0;
@@ -17,6 +17,7 @@
     '<div class="card" id="ml_card"></div>';
   var bar = document.getElementById("ml_bar");
   bar.insertBefore(O.filters({ state: st, onChange: function () { st.only = 0; load(); }, period: t("leave.period") }), bar.querySelector(".sp"));
+  document.getElementById("ml_status").value = st.status;
   document.getElementById("ml_status").addEventListener("change", function (e) { st.status = e.target.value; st.page = 1; st.only = 0; load(); });
   document.getElementById("ml_add").addEventListener("click", function () { form(null); });
 

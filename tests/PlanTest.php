@@ -6,7 +6,7 @@ use Omps\Modules\Plan\Services\PlanService;
 
 /**
  * Phase 3: plans. Who may create what, visibility by scope, the closure table,
- * editing and deleting, weights and warnings, filters.
+ * editing and deleting, equal shares of sub-plans, filters.
  */
 class PlanTest extends TestCase
 {
@@ -44,7 +44,7 @@ class PlanTest extends TestCase
         $long = $this->make(array('title' => '2026–2030 数字化建设规划', 'level' => 'long', 'start' => '2026-01-01', 'end' => '2030-12-31', 'assignees' => array($this->f['lead'])));
         $this->login($this->f['uLead']['username']);
         $annual = $this->make(array('title' => '2026 年度数字化建设计划', 'level' => 'annual', 'parent_id' => $long, 'start' => '2026-01-01', 'end' => '2026-12-31',
-            'weight' => 20, 'assignees' => array($this->f['wang'], $this->f['chen'])));
+            'assignees' => array($this->f['wang'], $this->f['chen'])));
         $this->login($this->f['uWang']['username']);
         $q = $this->make(array('title' => '第四季度 · 联调与测试', 'level' => 'quarter', 'parent_id' => $annual, 'start' => '2026-10-01', 'end' => '2026-12-31'));
         return array($long, $annual, $q);
@@ -198,18 +198,27 @@ class PlanTest extends TestCase
         $this->ok($this->auditCount('plan_deleted') >= 1);
     }
 
-    public function testWeightsAndFilters()
+    public function testEqualSharesAndFilters()
     {
         list($long, $annual, $q) = $this->chain();
         $this->login($this->f['uLead']['username']);
-        $r = $this->request('POST', '/api/v1/plans', array('title' => '2027 年度', 'level' => 'annual', 'parent_id' => $long, 'start' => '2027-01-01', 'end' => '2027-12-31', 'assignees' => array($this->f['wang'])));
-        $id = $this->data($r)['id'];
-        $this->same(80.0, (float) DB::value('SELECT local_weight FROM plans WHERE id = ?', array($id)), 'default weight = what is left');
-        $this->same(array(), $this->data($r)['warnings'], 'sum is 100%');
-        $r = $this->request('POST', '/api/v1/plans', array('title' => '2028 年度', 'level' => 'annual', 'parent_id' => $long, 'start' => '2028-01-01', 'end' => '2028-12-31', 'weight' => 30, 'assignees' => array($this->f['wang'])));
-        $this->contains('130', implode(' ', $this->data($r)['warnings']), 'sum warning');
-        $d = $this->data($this->request('GET', '/api/v1/plans/' . $long));
-        $this->same(130.0, (float) $d['children_weight']);
+        // no share to fill in any more: a share sent by an old page is ignored, nothing is warned about
+        $r = $this->request('POST', '/api/v1/plans', array('title' => '2027 年度', 'parent_id' => $long, 'start' => '2027-01-01', 'end' => '2027-12-31', 'weight' => 30, 'assignees' => array($this->f['wang'])));
+        $this->same(array(), $this->data($r)['warnings'], 'no share warning');
+        $this->make(array('title' => '2028 年度', 'parent_id' => $long, 'start' => '2028-01-01', 'end' => '2028-12-31', 'assignees' => array($this->f['wang'])));
+        $this->same(3, $this->data($this->request('GET', '/api/v1/plans/' . $long))['children_count']);
+        // sub-plans count the same: 2 of 4 done = 50%; a fifth one re-divides at once (2 of 5 = 40%)
+        $plans = array(1 => array('parent_id' => null, 'assignees' => array()));
+        $reports = array();
+        foreach (array(2, 3, 4, 5) as $id) {
+            $plans[$id] = array('parent_id' => 1, 'assignees' => array(9));
+        }
+        $reports[2][9] = array('appr_progress' => '100');
+        $reports[3][9] = array('appr_progress' => '100');
+        $perf = 'Omps\Modules\Performance\Services\PerformanceService';
+        $this->same(50.0, $perf::progressMap($plans, $reports)[1], 'two of four done');
+        $plans[6] = array('parent_id' => 1, 'assignees' => array(9));
+        $this->same(40.0, $perf::progressMap($plans, $reports)[1], 'two of five done');
 
         $this->login($this->f['uWang']['username']);
         $this->make(array('title' => '今天的日计划', 'level' => 'day', 'parent_id' => $this->make(array('title' => '本周', 'level' => 'week', 'parent_id' =>

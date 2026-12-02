@@ -3,7 +3,7 @@
   "use strict";
   var O = window.OMPS, t = O.t;
   var view = document.getElementById("view");
-  var state = { page: 1 };
+  var state = O.keep("family", { page: 1 });
 
   view.innerHTML = '<div class="note warn">' + O.esc(t("family.page_note")) + '</div><div class="bar"><span class="sp"></span></div><div class="card" id="fm_card"></div>';
   // no meaningful date here: keyword only (phone and address are encrypted and not searchable)

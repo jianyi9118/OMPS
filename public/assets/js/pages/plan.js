@@ -157,85 +157,92 @@
       var kindSel = editing && p.kind_set ? p.kind : "auto", kindParent = editing ? p.parent : parent;
       var box = document.createElement("div");
       var fields = [];
-      fields.push({ name: "title", label: t("plan.field.title"), req: true, max: 150, span2: true });
+      // first row: 计划名称 (half) · 性质 (quarter) · 优先级 (quarter); the form is a 4-column grid
+      fields.push({ name: "title", label: t("plan.field.title"), req: true, max: 150 });
+      fields.push({ name: "kind", label: t("plan.field.kind"), type: "select", noEmpty: true, opts: [["project", t("plan.kind.project")], ["period", t("plan.kind.period")]] });
+      fields.push({ name: "priority", label: t("plan.field.priority"), type: "select", opts: [["high", t("plan.priority.high")], ["medium", t("plan.priority.medium")], ["low", t("plan.priority.low")]] });
       if (!editing && !parent && META.wide) {
         fields.push({ name: "dept_id", label: t("plan.field.scope"), type: "select", span2: true, int: true, empty: t("plan.unit_plan"), opts: META.mainDepts.map(function (x) { return [x.id, x.name]; }) });
       }
       fields.push({ name: "start", label: t("plan.field.start"), type: "date", req: true });
       fields.push({ name: "end", label: t("plan.field.end"), type: "date", req: true });
-      fields.push({ name: "level_ro", label: t("plan.field.level"), type: "static", span2: true, html: '<span id="pl_lv"></span>' });
-      fields.push({ name: "kind_ro", label: t("plan.field.kind"), type: "static", span2: true, html: '<span id="pl_kd"></span>' });
+      // 时间显示 (same row as the dates): one box holding what the lists show; it follows the dates until someone writes their own
+      fields.push({ name: "tl_text", label: t("plan.field.tl"), max: 20 });
       var fields2 = [];
-      if (parent || (p && p.parent_id)) fields2.push({ name: "weight", label: t("plan.field.weight"), hint: t("plan.weight_hint"), max: 6 });
-      fields2.push({ name: "priority", label: t("plan.field.priority"), type: "select", opts: [["high", t("plan.priority.high")], ["medium", t("plan.priority.medium")], ["low", t("plan.priority.low")]] });
       fields2.push({ name: "goal", label: t("plan.field.goal"), type: "textarea", max: 5000 });
       fields2.push({ name: "content", label: t("plan.field.content"), type: "textarea", max: 5000 });
       fields2 = fields2.concat(O.cf.fields(META.custom || [], false));
-      var vals = editing ? { title: p.title, start: p.start, end: p.end, weight: p.parent_id ? String(p.weight) : "", priority: p.priority, goal: p.goal, content: p.content }
+      var vals = editing ? { title: p.title, start: p.start, end: p.end, priority: p.priority, goal: p.goal, content: p.content, tl_text: tlMode === "text" ? tlText : "" }
         : { start: dates[0], end: dates[1], dept_id: "" };
       var cvals = O.cf.values(META.custom || [], editing && p.custom ? p.custom.values : {}, false);
       Object.keys(cvals).forEach(function (k) { vals[k] = cvals[k]; });
       var f1 = O.form(fields, vals), f2 = O.form(fields2, vals);
       var f = { values: function () { var a = f1.values(), b = f2.values(); Object.keys(b).forEach(function (k) { a[k] = b[k]; }); return a; }, errors: function (m) { f1.errors(m); f2.errors(m); } };
+      f1.el.classList.add("pl-grid");
+      ["title", "tl_text"].forEach(function (n) { f1.el.querySelector('[data-f="' + n + '"]').classList.add("pl-w2"); });
       box.appendChild(f1.el);
       if (parent) box.insertAdjacentHTML("afterbegin", '<p class="muted" style="margin-top:0">' + O.esc(t("plan.under", { title: parent.title })) + "</p>");
-      if (!editing) {
-        // quick picks for the dates: the parent's whole period, then one period of each allowed length
-        var picks = (parent ? [["parent", t("plan.span.parent")]] : []).concat(levels.map(function (l) { return [l, t("plan.span." + l)]; }));
-        var qp = document.createElement("div");
-        qp.className = "fld span2";
-        qp.innerHTML = "<label>" + O.esc(t("plan.span.pick")) + '</label><div class="chips">' + picks.map(function (x) {
-          return '<button type="button" class="chip" data-span="' + x[0] + '">' + O.esc(x[1]) + "</button>"; }).join("") + "</div>";
-        var lvFld = box.querySelector("#pl_lv").closest(".fld");
-        lvFld.parentNode.insertBefore(qp, lvFld);
-        qp.addEventListener("click", function (e) {
-          var b = e.target.closest ? e.target.closest("[data-span]") : null;
-          if (!b) return;
-          var k = b.getAttribute("data-span"), dd = k === "parent" ? [parent.start, parent.end] : defaultDates(k, parent);
-          box.querySelector('[name="start"]').value = dd[0];
-          box.querySelector('[name="end"]').value = dd[1];
-          drawTl();
-        });
+      var inStart = box.querySelector('[name="start"]'), inEnd = box.querySelector('[name="end"]'), tlIn = box.querySelector('[name="tl_text"]'), kdSel = box.querySelector('[name="kind"]');
+
+      // 执行日期 (level) [length ▼]: picking a length fills both dates; changing a date by hand shows 自定义
+      var picks = (kindParent ? [["parent", t("plan.span.parent")]] : []).concat((editing ? LEVELS : levels).map(function (l) { return [l, t("plan.span." + l)]; }));
+      picks.push(["custom", t("plan.span.custom")]);
+      function spanOf(s, e) {
+        if (!s || !e || e < s) return "custom";
+        if (kindParent && s === kindParent.start && e === kindParent.end) return "parent";
+        var lv = levelOf(s, e);
+        var has = picks.some(function (x) { return x[0] === lv; });
+        return has && exact(lv, s, e) && (lv !== "long" || +e.slice(0, 4) - +s.slice(0, 4) === 4) ? lv : "custom";
       }
-      var tl = document.createElement("div");
-      tl.className = "fld";
-      tl.style.marginTop = "10px";
-      box.appendChild(tl);
-      function drawTl() {
-        var v = f.values(), s = v.start, e = v.end, ok = s && e && e >= s, lv = ok ? levelOf(s, e) : "";
-        var opts2 = shortcuts(s, e), auto = ok ? autoLabel(lv, s, e) : "";
+      var when = document.createElement("div");
+      when.className = "fld span2";
+      when.innerHTML = '<div class="pl-when"><label for="pl_sp">' + O.esc(t("plan.field.when")) + '</label><span id="pl_lv"></span>' +
+        '<select id="pl_sp">' + picks.map(function (x) { return '<option value="' + x[0] + '">' + O.esc(x[1]) + "</option>"; }).join("") + "</select></div>";
+      inStart.closest(".fld").parentNode.insertBefore(when, inStart.closest(".fld"));
+      var spSel = when.querySelector("#pl_sp");
+      spSel.value = spanOf(inStart.value.trim(), inEnd.value.trim());
+      spSel.addEventListener("change", function () {
+        var k = spSel.value;
+        if (k === "custom") { inStart.focus(); return; }
+        var dd = k === "parent" ? [kindParent.start, kindParent.end] : defaultDates(k, kindParent);
+        inStart.value = dd[0];
+        inEnd.value = dd[1];
+        draw();
+      });
+
+      function draw() {
+        var v = f1.values(), s = v.start, e = v.end, ok = s && e && e >= s, lv = ok ? levelOf(s, e) : "";
         var lvBox = box.querySelector("#pl_lv"), bad = "";
         if (lv && !editing && levels.indexOf(lv) < 0) {
           bad = parent && LEVELS.indexOf(lv) < LEVELS.indexOf(parent.level) ? t("plan.err.longer_than_parent", { level: t("plan.level." + parent.level) }) : t("plan.err.member_span");
         }
-        if (lvBox) lvBox.innerHTML = lv ? levelPill(lv) + ' <span class="' + (bad ? "em" : "muted") + '">' + O.esc(bad || t("plan.level_auto")) + "</span>" : "—";
-        var kdBox = box.querySelector("#pl_kd"), ka = ok ? kindAuto(s, e, kindParent) : "", cur = kindSel === "auto" ? ka : kindSel;
-        if (kdBox) kdBox.innerHTML = ok ? '<span class="chips" style="display:inline-flex">' + ["project", "period"].map(function (k) {
-          return '<button type="button" class="chip' + (cur === k ? " on" : "") + '" data-kind="' + k + '" title="' + O.esc(t("plan.kind." + k + "_tip")) + '">' + O.esc(t("plan.kind." + k)) + "</button>"; }).join("") + "</span> " +
-          (kindSel === "auto" ? '<span class="muted">' + O.esc(t("plan.kind.auto")) + "</span>"
-            : '<span class="muted">' + O.esc(t("plan.kind.manual")) + '</span> <button type="button" class="lk" data-kind="auto">' + O.esc(t("plan.kind.reset")) + "</button>") : "—";
-        if (tlMode !== "text" && tlMode !== "auto" && !opts2.some(function (o) { return o[0] === tlMode; })) tlMode = "auto";
-        tl.innerHTML = "<label>" + O.esc(t("plan.field.tl")) + '</label><div class="chips">' + (auto ? '<button type="button" class="chip' + (tlMode === "auto" ? " on" : "") + '" data-tl="auto">' + O.esc(t("plan.tl.auto", { label: auto })) + "</button>" : "") +
-          opts2.filter(function (o) { return o[1] !== auto; }).map(function (o) { return '<button type="button" class="chip' + (tlMode === o[0] ? " on" : "") + '" data-tl="' + o[0] + '">' + O.esc(o[1]) + "</button>"; }).join("") +
-          '</div><input type="text" class="inp" id="pl_tx" maxlength="20" style="margin-top:6px" placeholder="' + O.esc(t("plan.tl.own")) + '" value="' + O.esc(tlMode === "text" ? tlText : "") + '"><span class="hint">' + O.esc(t("plan.tl.hint")) + "</span>";
+        lvBox.innerHTML = lv ? '<span class="pl-lv">' + O.esc(t("plan.when_level", { level: t("plan.level." + lv) })) + "</span>" + (bad ? ' <span class="em">' + O.esc(bad) + "</span>" : "") : "";
+        // 性质 shows the system's choice from the dates until someone picks the other one
+        var cur = kindSel === "auto" ? (ok ? kindAuto(s, e, kindParent) : "") : kindSel;
+        if (cur) kdSel.value = cur;
+        kdSel.title = t("plan.kind." + kdSel.value + "_tip");
+        // a shortcut (上半年 …) that no longer fits the dates falls back to the automatic text
+        if (tlMode !== "text" && tlMode !== "auto" && !shortcuts(s, e).some(function (o) { return o[0] === tlMode; })) tlMode = "auto";
+        if (tlMode !== "text") tlIn.value = ok ? label({ tl_mode: tlMode, start: s, end: e, level: lv }) : "";
       }
-      drawTl();
-      tl.addEventListener("click", function (e) {
-        var b = e.target.closest ? e.target.closest("[data-tl]") : null;
-        if (b) { tlMode = b.getAttribute("data-tl"); tlText = ""; drawTl(); }
+      draw();
+      tlIn.addEventListener("input", function () {
+        var x = tlIn.value.trim(), v = f1.values(), ok = v.start && v.end && v.end >= v.start;
+        // writing exactly what the system shows (or nothing) keeps it automatic, so it follows later date changes
+        if (!x || (ok && x === autoLabel(levelOf(v.start, v.end), v.start, v.end))) { tlMode = "auto"; tlText = ""; }
+        else if (tlMode !== "text" && ok && x === label({ tl_mode: tlMode, start: v.start, end: v.end, level: levelOf(v.start, v.end) })) return;
+        else { tlMode = "text"; tlText = x; }
       });
-      tl.addEventListener("input", function (e) { if (e.target.id === "pl_tx") { tlText = e.target.value.trim(); tlMode = tlText ? "text" : "auto"; } });
-      box.addEventListener("click", function (e) {
-        var b = e.target.closest ? e.target.closest("[data-kind]") : null;
-        if (!b) return;
-        var v = f.values(), k = b.getAttribute("data-kind");
+      tlIn.addEventListener("blur", function () { if (!tlIn.value.trim()) draw(); });
+      kdSel.addEventListener("change", function () {
+        var v = f1.values(), k = kdSel.value;
         // picking what the system would pick anyway keeps it automatic, so it follows later date changes
-        kindSel = k === "auto" || (v.start && v.end && k === kindAuto(v.start, v.end, kindParent)) ? "auto" : k;
-        drawTl();
+        kindSel = v.start && v.end && v.end >= v.start && k === kindAuto(v.start, v.end, kindParent) ? "auto" : k;
+        draw();
       });
       box.addEventListener("change", function (e) {
         var n = e.target.getAttribute("name");
-        if (n === "start" || n === "end") drawTl();
+        if (n === "start" || n === "end") { spSel.value = spanOf(inStart.value.trim(), inEnd.value.trim()); draw(); }
       });
       if (manager && META.candidates.length) {
         var as = document.createElement("div");
@@ -249,7 +256,6 @@
       O.modal({ title: editing ? t("plan.edit") : (parent ? t("plan.add_child") : t("plan.add_main")), width: 720, body: box, buttons: [{ t: t("common.cancel") }, { t: t("common.save"), cls: "pri", fn: function () {
         var v = f.values();
         var body = { title: v.title, start: v.start, end: v.end, priority: v.priority, goal: v.goal, content: v.content, tl_mode: tlMode, tl_text: tlMode === "text" ? tlText : "", kind: kindSel, custom: O.cf.collect(v) };
-        if (v.weight !== undefined) body.weight = v.weight;
         if (!editing) { if (parent) body.parent_id = parent.id; if (v.dept_id) body.dept_id = v.dept_id; }
         if (manager && META.candidates.length) body.assignees = Array.prototype.map.call(box.querySelectorAll('input[name="pl_as"]:checked'), function (x) { return +x.value; });
         if (editing) body.version = p.version;
@@ -281,35 +287,37 @@
       }).then(function (both) {
         var p = both[0], res = both[1];
         var el = document.createElement("div");
-        var st = stateOf(p);
+        el.className = "pd";
+        var st = stateOf(p), x = O.perf && p.progress !== undefined && p.progress !== null ? Math.max(0, Math.min(100, +p.progress || 0)) : null;
+        // first line: how far it is, and its state right after
+        var html = '<div class="pd-top"><span class="pd-k">' + O.esc(t("plan.col.progress")) + "</span>" +
+          (x !== null ? '<span class="pd-bar"><i style="width:' + x + '%"></i></span><b class="num">' + (Math.round(x * 10) / 10) + "%</b>" : "") +
+          O.pill(t(st[0]), st[1]) + "</div>";
+        // then one fact per line: code, priority, dates, …
         var rows = [
-          [t("plan.field.level"), levelPill(p.level) + scopeTag(p)],
-          [t("plan.field.kind"), O.pill(t("plan.kind." + p.kind)) + ' <span class="muted">' + O.esc(t(p.kind_set ? "plan.kind.manual" : "plan.kind.auto_short")) + "</span>"],
-          [t("plan.field.path"), p.path.length ? p.path.map(function (x) { return O.esc(x.title); }).join(" › ") : O.esc(t("plan.top"))],
-          [t("plan.field.time"), '<span class="mono">' + O.esc(p.start + " – " + p.end) + "</span>" + (label(p) !== autoLabel(p.level, p.start, p.end) ? ' <span class="muted">' + O.esc(t("plan.shown_as", { label: label(p) })) + "</span>" : "")],
-          [t("plan.field.state"), O.pill(t(st[0]), st[1])],
-          [t("plan.col.progress"), O.perf && p.progress !== undefined ? O.perf.progress(p.progress) : "—"],
-          [t("plan.field.assignees"), O.esc(p.assignee_names.join(t("common.list_sep")) || "—")],
-          [t("plan.field.owner"), O.esc(p.owner || "—")]
+          [t("plan.field.code"), '<span class="mono">' + O.esc(p.code) + "</span>"],
+          [t("plan.field.priority"), p.priority ? O.esc(t("plan.priority." + p.priority)) : '<span class="muted">—</span>'],
+          [t("plan.field.time"), '<span class="mono">' + O.esc(p.start + " – " + p.end) + "</span>"]
         ];
-        if (p.parent_id) rows.push([t("plan.field.weight"), O.esc(p.weight + "%")]);
-        if (p.priority) rows.push([t("plan.field.priority"), O.esc(t("plan.priority." + p.priority))]);
+        if (p.level === "long" || p.level === "annual") rows.push([t("plan.field.scope"), O.esc(p.dept_id ? p.dept : t("plan.unit"))]);
+        rows.push([t("plan.field.path"), p.path.length ? p.path.map(function (y) { return O.esc(y.title); }).join(" › ") : O.esc(t("plan.top"))]);
+        rows.push([t("plan.col.assignees"), O.esc(p.assignee_names.join(t("common.list_sep")) || "—")]);
+        rows.push([t("plan.field.owner"), O.esc(p.owner || "—")]);
         if (p.goal) rows.push([t("plan.field.goal"), O.esc(p.goal).replace(/\n/g, "<br>")]);
         if (p.content) rows.push([t("plan.field.content"), O.esc(p.content).replace(/\n/g, "<br>")]);
-        rows.push([t("plan.field.code"), '<span class="mono">' + O.esc(p.code) + "</span>"]);
-        var wide = [t("plan.field.goal"), t("plan.field.content")];
-        if (p.custom) O.cf.rows(p.custom.defs, p.custom.values).forEach(function (r) { rows.push([r[0], r[1]]); if (r[2]) wide.push(r[0]); });
-        el.innerHTML = '<div class="fgrid">' + rows.map(function (r) { return '<div class="fld' + (wide.indexOf(r[0]) >= 0 ? " span2" : "") + '"><label>' + O.esc(r[0]) + '</label><div class="ro">' + r[1] + "</div></div>"; }).join("") + "</div>";
+        if (p.custom) O.cf.rows(p.custom.defs, p.custom.values).forEach(function (r) { rows.push([r[0], r[1]]); });
+        html += '<dl class="pd-list">' + rows.map(function (r) { return "<dt>" + O.esc(r[0]) + "</dt><dd>" + r[1] + "</dd>"; }).join("") + "</dl>";
+        el.innerHTML = html;
         if (p.children.length || p.caps.add.length) {
-          var sumBad = p.children.length && Math.abs(p.children_weight - 100) > 0.01;
-          el.insertAdjacentHTML("beforeend", '<h4 style="margin:16px 0 6px">' + O.esc(t("plan.children", { n: p.children.length })) + "</h4>" +
-            (sumBad ? '<div class="note warn" style="margin-bottom:8px">' + O.esc(t("plan.warn.weights", { sum: p.children_weight })) + "</div>" : ""));
+          // every sub-plan counts the same share of this plan's completion
+          var share = p.children_count ? Math.round(1000 / p.children_count) / 10 : 0;
+          el.insertAdjacentHTML("beforeend", '<h4 class="pd-h">' + O.esc(t("plan.children", { n: p.children.length })) +
+            (share ? ' <span class="muted" style="font-weight:400;font-size:12.5px">' + O.esc(t("plan.children_share", { pct: share })) + "</span>" : "") + "</h4>");
           var tb = O.table({
             cols: [
               { t: t("plan.field.title"), f: function (c) { return levelPill(c.level) + " " + O.esc(c.title); } },
               { t: t("plan.field.time"), f: function (c) { return '<span class="mono">' + O.esc(label(c)) + "</span>"; } },
-              { t: t("plan.field.weight"), cls: "num", f: function (c) { return O.esc(c.weight + "%"); } },
-              { t: t("plan.field.assignees"), f: function (c) { return O.esc(c.assignee_names.join(t("common.list_sep"))); } }
+              { t: t("plan.col.assignees"), f: function (c) { return O.esc(c.assignee_names.join(t("common.list_sep"))); } }
             ], rows: p.children, empty: t("plan.no_children")
           });
           el.appendChild(tb);
@@ -323,7 +331,9 @@
         btns.push({ t: t("common.close") });
         var tabs = [{ t: t("plan.detail"), el: el }];
         if (res) tabs.push({ t: t("perf.tab", { n: res.rows.filter(function (x) { return x.status !== "none"; }).length }), el: O.perf.listEl(res, refresh) });
-        var dr = O.drawer({ title: p.title, sub: label(p), width: 760, tabs: tabs, buttons: btns });
+        // title bar: name, time label, then (level、kind)
+        var tags = t("plan.when_level", { level: [t("plan.level." + p.level), t("plan.kind." + p.kind)].join(t("common.list_sep")) });
+        var dr = O.drawer({ title: p.title, sub: label(p) + " " + tags, width: 760, tabs: tabs, buttons: btns });
         if (opts.tab && res) dr.show(1);
       });
     }).then(null, O.failed);

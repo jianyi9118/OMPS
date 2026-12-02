@@ -2,7 +2,7 @@
 /** Menu entries (code, parent, title key, icon, route, permission). Synced by `php omps seed`. */
 return array(
     array('code' => 'dashboard', 'parent' => null, 'title' => 'menu.dashboard', 'icon' => 'home', 'route' => '/', 'perm' => null, 'sort' => 10),
-    array('code' => 'g-sys', 'parent' => null, 'title' => 'menu.g_sys', 'icon' => 'sys', 'route' => null, 'perm' => null, 'sort' => 900),
+    array('code' => 'g-sys', 'parent' => null, 'title' => 'menu.g_sys', 'icon' => 'gear', 'route' => null, 'perm' => null, 'sort' => 900),
     array('code' => 'sys-users', 'parent' => 'g-sys', 'title' => 'menu.users', 'icon' => null, 'route' => '/system/users', 'perm' => 'users.view', 'sort' => 10),
     array('code' => 'sys-roles', 'parent' => 'g-sys', 'title' => 'menu.roles', 'icon' => null, 'route' => '/system/roles', 'perm' => 'system.roles', 'sort' => 20),
     array('code' => 'sys-menus', 'parent' => 'g-sys', 'title' => 'menu.menus', 'icon' => null, 'route' => '/system/menus', 'perm' => 'system.menus', 'sort' => 25),

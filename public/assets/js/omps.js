@@ -461,6 +461,8 @@
     if (st.to === undefined) st.to = "";
     if (st.kw === undefined) st.kw = "";
     if (st.field === undefined) st.field = "";
+    // the defaults just added are part of how the page opened, not a change to save
+    kept.forEach(function (x) { if (x.st === st) x.at = keptJson(st); });
     var el = d.createElement("div");
     el.className = "flt" + (opt.compact ? " compact" : "");
     var ph = opt.placeholder || t("filter.search");
@@ -960,10 +962,19 @@
     el.setAttribute("aria-expanded", open ? "true" : "false");
     if (kids) kids.hidden = !open;
   });
+  /* the side bar button says what a click does: collapse the wide menu, or expand the folded one */
+  function navTip() {
+    var app = d.getElementById("app"), b = d.getElementById("navBtn");
+    if (!app || !b) return;
+    var tip = t(app.classList.contains("collapsed") ? "layout.expand" : "layout.collapse");
+    b.title = tip;
+    b.setAttribute("aria-label", tip);
+  }
   on("collapse", function () {
     var app = d.getElementById("app");
     var c = app.classList.toggle("collapsed");
     try { w.localStorage.setItem("omps.nav", c ? "1" : "0"); } catch (e) { /* storage unavailable */ }
+    navTip();
   });
   on("mnav", function () { d.getElementById("app").classList.toggle("mnav"); });
 
@@ -982,17 +993,16 @@
     });
     dropdown(el, items);
   });
-  /* own light / dark choice (theme) */
-  on("themeMenu", function (el) {
-    var cur = BOOT.theme || "auto";
-    dropdown(el, ["auto", "light", "dark"].map(function (m) {
-      return { t: t("theme.mode." + m), on: cur === m, fn: function () {
-        api("POST", "/api/v1/me/theme", { mode: m }).then(function () {
-          BOOT.theme = m;
-          if (m === "auto") d.documentElement.removeAttribute("data-theme"); else d.documentElement.setAttribute("data-theme", m);
-        }, failed);
-      } };
-    }));
+  /* own light / dark choice: one click switches between the two (sun = light now, moon = dark now) */
+  on("themeToggle", function (el) {
+    var cur = d.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light", next = cur === "dark" ? "light" : "dark";
+    var apply = function (m) {
+      BOOT.theme = m;
+      d.documentElement.setAttribute("data-theme", m);
+      el.title = t(m === "dark" ? "theme.to_light" : "theme.to_dark");
+    };
+    apply(next);
+    api("POST", "/api/v1/me/theme", { mode: next }).then(null, function (e) { apply(cur); failed(e); });
   });
   on("userMenu", function (el) {
     dropdown(el, [
@@ -1104,15 +1114,14 @@
   }
   function applyPulse(p) {
     pulseData = p;
+    // one number everywhere (待办与通知): to-dos + unread notices; a message about a to-do is not counted again
+    var c = p.counts || {}, n = (c.todo || 0) + (c.notify || 0);
     var bn = d.getElementById("bellN");
-    if (bn) bn.textContent = p.unread ? (p.unread > 99 ? "99+" : String(p.unread)) : "";
-    var c = p.counts || {};
-    setBadge("aff-todo", c.todo || 0);
+    if (bn) bn.textContent = n ? (n > 99 ? "99+" : String(n)) : "";
+    setBadge("aff-todo", n);
     setBadge("aff-issues", c.issues || 0);
-    setBadge("aff-notes", c.notes || 0);
-    setBadge("aff-notify", c.notify || 0);
-    setBadge("g-aff", (c.todo || 0) + (c.notify || 0));
-    d.title = (p.unread ? "(" + p.unread + ") " : "") + baseTitle;
+    setBadge("g-aff", n);
+    d.title = (n ? "(" + n + ") " : "") + baseTitle;
     var last = +(store("omps.lastNote") || 0);
     if (p.latest && p.latest.id > last) {
       store("omps.lastNote", String(p.latest.id));
@@ -1160,29 +1169,40 @@
       host.innerHTML = "";
     });
   }
+  /* the bell (待办与通知): the most urgent to-dos first, then the newest unread notices */
   on("bell", function (el) {
-    api("GET", "/api/v1/notifications", null, { size: 8 }).then(function (res) {
+    api("GET", "/api/v1/me/bell").then(function (res) {
       closeDropdown();
       var host = d.getElementById("ddhost") || d.body;
       var dd = d.createElement("div");
       dd.className = "dd bellp";
-      dd.innerHTML = '<div class="dd-h"><b>' + esc(t("notify.bell")) + '</b><span class="r">' +
-        (res.unread ? '<button type="button" class="btn link" data-b="all">' + esc(t("notify.read_all")) + "</button>" : "") + "</span></div>" +
-        '<div class="nl"><ul class="list">' + (res.rows.length ? res.rows.map(function (n, i) {
-          return '<li data-i="' + i + '" class="' + (n.read ? "" : "unread") + '"><span class="grow"><b>' + esc(notifyText(n)) + '</b><div class="sub">' + esc(ago(n.at)) + "</div></span></li>";
-        }).join("") : '<li><span class="grow muted">' + esc(t("notify.none")) + "</span></li>") + "</ul></div>" +
+      var c = res.counts || {};
+      dd.innerHTML = '<div class="dd-h"><b>' + esc(t("notify.bell_todo", { n: c.todo || 0 })) + "</b></div>" +
+        '<div class="nl"><ul class="list">' + (res.todo.length ? res.todo.map(function (r, i) {
+          return '<li data-t="' + i + '"><span class="grow"><b>' + esc(t("todo.msg." + r.kind, r.params)) + '</b>' +
+            (r.due && r.kind === "issue_order" ? '<div class="sub' + (r.overdue ? " bad" : "") + '">' + esc(left(r.due)) + "</div>" : "") + "</span></li>";
+        }).join("") : '<li><span class="grow muted">' + esc(t("todo.empty")) + "</span></li>") + "</ul></div>" +
+        '<div class="dd-h"><b>' + esc(t("notify.bell_new", { n: c.notify || 0 })) + '</b><span class="r">' +
+        (c.notify ? '<button type="button" class="btn link" data-b="all">' + esc(t("notify.read_all")) + "</button>" : "") + "</span></div>" +
+        '<div class="nl"><ul class="list">' + (res.notices.length ? res.notices.map(function (n, i) {
+          return '<li data-i="' + i + '" class="unread"><span class="grow"><b>' + esc(notifyText(n)) + '</b><div class="sub">' + esc(ago(n.at)) + "</div></span></li>";
+        }).join("") : '<li><span class="grow muted">' + esc(t("notify.empty_unread")) + "</span></li>") + "</ul></div>" +
         '<div class="sep"></div><button type="button" class="it" data-b="more"><span>' + esc(t("notify.view_all")) + "</span></button>";
       dd.addEventListener("click", function (e) {
         e.stopPropagation();
         var li = e.target.closest ? e.target.closest("li[data-i]") : null;
+        var lt = e.target.closest ? e.target.closest("li[data-t]") : null;
         var b = e.target.closest ? e.target.closest("[data-b]") : null;
-        if (li) {
-          var n = res.rows[+li.getAttribute("data-i")];
+        if (lt) {
+          closeDropdown();
+          go(res.todo[+lt.getAttribute("data-t")].link);
+        } else if (li) {
+          var n = res.notices[+li.getAttribute("data-i")];
           api("POST", "/api/v1/notifications/" + n.id + "/read", {}).then(function (r) { closeDropdown(); if (r.link) go(r.link); else pulse(); }, failed);
         } else if (b && b.getAttribute("data-b") === "all") {
           api("POST", "/api/v1/notifications/read-all", {}).then(function () { closeDropdown(); pulse(); }, failed);
         } else if (b) {
-          go("/affairs/notifications");
+          go("/affairs/inbox");
         }
       });
       host.appendChild(dd);
@@ -1223,6 +1243,49 @@
   }
   function qs(k) { return new URLSearchParams(w.location.search).get(k) || ""; }
 
+  /*
+   * keep(name, st, urlKeys): a page's settings (tab, filters, period, search, drop-downs) survive leaving the
+   * page. The saved values are put into st now, and st is saved again when the page is left. Kept in this
+   * browser per account. Not kept: the page number and a jump target (page, only, id). What the address says
+   * wins: a jump to a record (?id=, ?focus=, ?plan=) opens the page as before, so no old filter hides the
+   * record, and a setting named in the address (urlKeys maps st keys to parameters, {tab: "tab"} by default)
+   * is not replaced.
+   */
+  var kept = [], KEEP_SKIP = { page: 1, only: 1, id: 1 };
+  function keepKey(name) { return "omps.keep." + (BOOT.user ? BOOT.user.id : 0) + "." + name; }
+  function keep(name, st, urlKeys) {
+    urlKeys = urlKeys || { tab: "tab" };
+    var saved = null;
+    try { saved = JSON.parse(store(keepKey(name)) || "null"); } catch (e) { saved = null; }
+    if (saved && typeof saved === "object" && !(qs("id") || qs("focus") || qs("plan"))) {
+      Object.keys(saved).forEach(function (k) {
+        var v = saved[k];
+        if (KEEP_SKIP[k] || v === null || typeof v === "object" || (urlKeys[k] && qs(urlKeys[k]))) return;
+        st[k] = v;
+      });
+    }
+    kept = kept.filter(function (x) { return x.name !== name; });
+    // what the page opened with: left untouched (e.g. after a jump), the saved settings stay as they were
+    kept.push({ name: name, st: st, at: keptJson(st) });
+    return st;
+  }
+  function keptJson(st) {
+    var o = {};
+    Object.keys(st).sort().forEach(function (k) {
+      var v = st[k];
+      if (!KEEP_SKIP[k] && v !== null && v !== undefined && typeof v !== "object" && typeof v !== "function") o[k] = v;
+    });
+    return JSON.stringify(o);
+  }
+  function saveKept() {
+    kept.forEach(function (x) {
+      var now = keptJson(x.st);
+      if (now !== x.at) { store(keepKey(x.name), now); x.at = now; }
+    });
+  }
+  w.addEventListener("pagehide", saveKept);
+  d.addEventListener("visibilitychange", function () { if (d.visibilityState === "hidden") saveKept(); });
+
   /* personal reminder preferences (user menu) */
   function prefsDialog() {
     api("GET", "/api/v1/me/prefs").then(function (p) {
@@ -1246,6 +1309,7 @@
   try {
     if (w.localStorage.getItem("omps.nav") === "1" && d.getElementById("app")) d.getElementById("app").classList.add("collapsed");
   } catch (e) { /* storage unavailable */ }
+  navTip();
   fillIcons(d);
   if (BOOT.user && d.getElementById("bellBtn")) {
     pulse();
@@ -1258,6 +1322,6 @@
     deptOpts: deptOpts, on: on, fillIcons: fillIcons, today: today, dateInput: dateInput,
     drawer: drawer, closeDrawer: closeDrawer, repeat: repeat, pickFiles: pickFiles, upload: upload, fileSize: fileSize, docChoices: docChoices,
     notifyText: notifyText, go: go, ago: ago, pulse: pulse, onPulse: function (k, fn) { pulseHooks[k] = fn; if (pulseData) fn(pulseData); },
-    focusBar: focusBar, flash: flash, flashRow: flashRow, qs: qs, left: left, cf: cf
+    focusBar: focusBar, flash: flash, flashRow: flashRow, qs: qs, keep: keep, left: left, cf: cf, prefsDialog: prefsDialog
   };
 })(window, document);

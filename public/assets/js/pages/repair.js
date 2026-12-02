@@ -4,16 +4,18 @@
   "use strict";
   var O = window.OMPS, t = O.t, D = O.device;
   var view = document.getElementById("view");
-  var state = { tab: O.qs("tab") === "repairs" ? "repairs" : "faults", status: "active", page: 1 };
+  // 我的事务 → 设备报修 shows only my own reports, also to device staff
+  var own = view.getAttribute("data-own") === "1";
+  var state = O.keep(own ? "repair-own" : "repair", { tab: O.qs("tab") === "repairs" && !own ? "repairs" : "faults", status: "active", page: 1 });
   var focusId = +O.qs("id") || 0;
   var M = null, repairers = [];
-  var mine = !O.has("device.view");
+  var mine = own || !O.has("device.view");
   // reporters, and anyone opening one request from a link, see every status (the request may be closed)
   if (mine || focusId) state.status = "";
 
   function shell() {
     if (mine) {
-      view.innerHTML = '<div class="note">' + O.esc(t("device.rep.mine_hint")) + '</div><div id="rp_body" style="display:grid;gap:12px"></div>';
+      view.innerHTML = '<div id="rp_body" style="display:grid;gap:12px"></div>';
       return;
     }
     view.innerHTML = '<div class="subnav" style="border:1px solid var(--line);border-radius:4px" id="rp_tabs"><button type="button" data-tab="faults">' + O.esc(t("device.rep.faults")) +
@@ -45,6 +47,7 @@
     var q = O.filterQuery(state);
     q.status = state.status;
     q.page = state.page;
+    if (own) q.mine = 1;
     O.api("GET", url, null, q).then(function (res) {
       if (res.repairers) repairers = res.repairers;
       var card = document.getElementById("rp_card");
@@ -82,7 +85,8 @@
         if (!O.flashRow(fid, card)) show(fid);
       }
       if (state.tab === "faults" && !mine) card.insertAdjacentHTML("beforeend", O.legend([["eye", t("common.view")], ["wrench", t("device.rep.assign")], ["check", t("device.rep.finish")], ["x", t("device.rep.cancel")]]));
-      else card.insertAdjacentHTML("beforeend", '<div class="card-b muted" style="font-size:12.5px">' + O.esc(t("device.rep.total_cost", { cost: res.cost })) + "</div>");
+      // the cost total belongs to 维修记录 only (reporters never see costs)
+      else if (state.tab === "repairs") card.insertAdjacentHTML("beforeend", '<div class="card-b muted" style="font-size:12.5px">' + O.esc(t("device.rep.total_cost", { cost: res.cost })) + "</div>");
       card.onclick = function (e) { var a = e.target.closest ? e.target.closest("[data-dev]") : null; if (a) { e.preventDefault(); D.detail(+a.getAttribute("data-dev"), { tab: 4 }); } };
     }, O.failed);
   }

@@ -185,16 +185,13 @@ class I18nCheck
         foreach (array_merge(array('none'), \Omps\Modules\Performance\Services\PerformanceService::STATUSES) as $s) {
             $k[] = 'perf.status.' . $s;
         }
-        foreach (array('submitted', 'approved', 'returned', 'withdrawn') as $s) {
-            $k[] = 'perf.state_note.' . $s;
-        }
-        foreach (array('save', 'submit', 'self_approve', 'withdraw', 'approve', 'edit_approve', 'return') as $s) {
+        foreach (array('save', 'submit', 'self_approve', 'withdraw', 'approve', 'edit_approve', 'edit', 'return') as $s) {
             $k[] = 'perf.kind.' . $s;
         }
         foreach (array('gen', 'manual') as $s) {
             $k[] = 'report.kind.' . $s;
         }
-        // phase 5: notifications, to-dos, notebook, issued items, reminder rules
+        // phase 5: notifications, to-dos, 工作事项, reminder rules
         foreach (\Omps\Engines\Notify::TYPES as $s) {
             $k[] = 'notify.msg.' . $s;
         }
@@ -204,13 +201,6 @@ class I18nCheck
         foreach (\Omps\Modules\Affairs\Services\TodoService::KINDS as $s) {
             $k[] = 'todo.kind.' . $s;
             $k[] = 'todo.msg.' . $s;
-        }
-        foreach (\Omps\Modules\Affairs\Services\NoteService::STATUSES as $s) {
-            $k[] = 'note.status.' . $s;
-            $k[] = 'note.in_status.' . $s;
-        }
-        foreach (\Omps\Modules\Affairs\Services\IssueService::KINDS as $s) {
-            $k[] = 'issue.kind.' . $s;
         }
         foreach (\Omps\Modules\Affairs\Services\IssueService::FREQS as $s) {
             $k[] = 'issue.freq.' . $s;

@@ -193,5 +193,6 @@
   "log.agent": "Browser",
   "log.search": "Search logs",
   "user.field.created_at": "Created",
-  "perm.action.leave": "Apply for leave"
+  "perm.action.leave": "Apply for leave",
+  "perm.action.send": "Send down"
 }

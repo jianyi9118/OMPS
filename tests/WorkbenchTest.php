@@ -74,7 +74,11 @@ class WorkbenchTest extends TestCase
         $this->status(403, $this->request('GET', '/api/v1/workbench'));
         $page = $this->request('GET', '/plans/mine', null, array(), array('Accept' => 'text/html'))->body;
         $this->notContains('data-code="dashboard"', $page, 'no 工作台 in the menu');
-        $this->contains('pages/device.js', $page, '报修 is offered on 我的任务');
+        $this->notContains('data-a="reportFault"', $page, '报修 is no longer on 我的任务');
+        $this->contains('设备报修', $page, '报修 is in 我的事务 → 设备报修 (v0.56)');
+        $own = $this->request('GET', '/affairs/repair', null, array(), array('Accept' => 'text/html'));
+        $this->status(200, $own, 'members open 设备报修');
+        $this->contains('data-own="1"', $own->body);
 
         // department head: the department only
         $this->login($f['uLead']['username']);

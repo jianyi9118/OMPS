@@ -3,7 +3,7 @@
   "use strict";
   var O = window.OMPS, t = O.t, D = O.device;
   var view = document.getElementById("view");
-  var state = { tab: "list", category: "", status: "", dept_id: "", page: 1 };
+  var state = O.keep("devices", { tab: "list", category: "", status: "", dept_id: "", page: 1 });
   var M = null;
 
   function shell() {

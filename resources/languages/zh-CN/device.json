@@ -175,7 +175,6 @@
   "device.rep.finished": "已完成维修",
   "device.rep.cancelled": "已取消",
   "device.rep.located": "故障详情",
-  "device.rep.mine_hint": "这里列出你报修过的设备和处理结果。",
   "device.rep.total_cost": "符合筛选条件的维修合计费用：{cost} 元",
   "device.report.title": "报修",
   "device.report.hint": "设备出了问题，告诉设备管理员",
@@ -334,5 +333,6 @@
   "log.action.collector_registered": "采集客户端注册",
   "log.action.collect_scope_changed": "修改采集范围",
   "log.action.device_anomaly_confirmed": "确认硬件变化",
-  "log.action.device_anomaly_ignored": "忽略硬件变化"
+  "log.action.device_anomaly_ignored": "忽略硬件变化",
+  "menu.aff_repair": "设备报修"
 }

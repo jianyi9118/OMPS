@@ -4,7 +4,6 @@ namespace Omps\Modules\Affairs\Controllers;
 use Omps\Core\Controller;
 use Omps\Core\Request;
 use Omps\Modules\Affairs\Services\IssueService;
-use Omps\Modules\Affairs\Services\NoteService;
 use Omps\Modules\Affairs\Services\NotificationService;
 use Omps\Modules\Affairs\Services\RuleService;
 use Omps\Modules\Affairs\Services\TodoService;
@@ -12,19 +11,27 @@ use Omps\Modules\Affairs\Services\TodoService;
 class AffairsController extends Controller
 {
     // ---------- pages ----------
+    /** 待办与通知 (v0.53): 待处理 · 通知 · 已处理. */
+    public function inboxPage(Request $req)
+    {
+        return $this->renderPage($req, 'Affairs::page', 'menu.aff_inbox', array(), array('inbox'));
+    }
+
+    /** The old 待办事项 and 我的通知 addresses open the matching tab of 待办与通知. */
     public function todoPage(Request $req)
     {
-        return $this->renderPage($req, 'Affairs::page', 'menu.aff_todo', array(), array('todo'));
+        return \Omps\Core\Response::redirect(url('/affairs/inbox', $req->str('tab') === 'done' ? array('tab' => 'done') : array()));
     }
 
     public function notifyPage(Request $req)
     {
-        return $this->renderPage($req, 'Affairs::page', 'menu.aff_notify', array(), array('notify'));
+        return \Omps\Core\Response::redirect(url('/affairs/inbox', array('tab' => 'note')));
     }
 
+    /** The old notebook address opens 工作事项 (v0.52). */
     public function notesPage(Request $req)
     {
-        return $this->renderPage($req, 'Affairs::page', 'menu.aff_notes', array(), array('notes'));
+        return \Omps\Core\Response::redirect(url('/affairs/issues'));
     }
 
     public function issuesPage(Request $req)
@@ -45,8 +52,12 @@ class AffairsController extends Controller
 
     public function todo(Request $req)
     {
-        $t = TodoService::build($req->user);
-        return array('rows' => $t['rows'], 'counts' => $t['counts']);
+        return NotificationService::todo($req);
+    }
+
+    public function bell(Request $req)
+    {
+        return NotificationService::bell($req);
     }
 
     public function todoHistory(Request $req)
@@ -81,69 +92,17 @@ class AffairsController extends Controller
         return NotificationService::savePrefs($req, $req->body);
     }
 
-    // ---------- notebook ----------
-    public function notesMeta(Request $req)
-    {
-        return NoteService::meta($req);
-    }
-
-    public function notes(Request $req)
-    {
-        $box = $req->str('box') === 'inbox' ? 'inbox' : 'mine';
-        list($page, $size) = $this->pageArgs($req);
-        return NoteService::index($req, $box, $req->str('filter'), $this->filterArgs($req), $page, $size);
-    }
-
-    public function note(Request $req)
-    {
-        return NoteService::show($req, $this->idParam($req));
-    }
-
-    public function createNote(Request $req)
-    {
-        return NoteService::create($req, $req->body);
-    }
-
-    public function updateNote(Request $req)
-    {
-        return NoteService::update($req, $this->idParam($req), $req->body);
-    }
-
-    public function deleteNote(Request $req)
-    {
-        return NoteService::delete($req, $this->idParam($req));
-    }
-
-    public function submitNote(Request $req)
-    {
-        return NoteService::submit($req, $this->idParam($req));
-    }
-
-    public function withdrawNote(Request $req)
-    {
-        return NoteService::withdraw($req, $this->idParam($req));
-    }
-
-    public function readNote(Request $req)
-    {
-        return NoteService::read($req, $this->idParam($req), $req->body);
-    }
-
-    public function copyNote(Request $req)
-    {
-        return NoteService::copy($req, $this->idParam($req));
-    }
-
-    // ---------- issued items ----------
-    public function issuesMeta(Request $req)
-    {
-        return IssueService::meta($req);
-    }
-
+    // ---------- 工作事项 ----------
     public function issues(Request $req)
     {
         list($page, $size) = $this->pageArgs($req);
-        return IssueService::index($req, $req->str('box') === 'sent' ? 'sent' : 'in', $req->str('filter') === 'all' ? 'all' : 'pending', $this->filterArgs($req), $page, $size);
+        $box = $req->str('box') === 'in' ? 'in' : 'mine';
+        return IssueService::index($req, $box, $req->str('filter'), $this->filterArgs($req), $page, $size);
+    }
+
+    public function issuesMeta(Request $req)
+    {
+        return IssueService::meta($req);
     }
 
     public function issue(Request $req)
@@ -156,6 +115,36 @@ class AffairsController extends Controller
         return IssueService::create($req, $req->body);
     }
 
+    public function updateIssue(Request $req)
+    {
+        return IssueService::update($req, $this->idParam($req), $req->body);
+    }
+
+    public function deleteIssue(Request $req)
+    {
+        return IssueService::delete($req, $this->idParam($req));
+    }
+
+    public function attachIssue(Request $req)
+    {
+        return IssueService::attach($req, $this->idParam($req));
+    }
+
+    public function detachIssue(Request $req)
+    {
+        return IssueService::detach($req, $this->idParam($req), $this->idParam($req, 'rel'));
+    }
+
+    public function reportIssue(Request $req)
+    {
+        return IssueService::report($req, $this->idParam($req));
+    }
+
+    public function sendIssue(Request $req)
+    {
+        return IssueService::send($req, $this->idParam($req), $req->body);
+    }
+
     public function readIssue(Request $req)
     {
         return IssueService::read($req, $this->idParam($req));
@@ -166,6 +155,11 @@ class AffairsController extends Controller
         return IssueService::reply($req, $this->idParam($req), $req->body);
     }
 
+    public function forwardIssue(Request $req)
+    {
+        return IssueService::forward($req, $this->idParam($req));
+    }
+
     public function nudgeIssue(Request $req)
     {
         return IssueService::nudge($req, $this->idParam($req));
@@ -174,6 +168,11 @@ class AffairsController extends Controller
     public function withdrawIssue(Request $req)
     {
         return IssueService::withdraw($req, $this->idParam($req));
+    }
+
+    public function copyIssue(Request $req)
+    {
+        return IssueService::copy($req, $this->idParam($req));
     }
 
     // ---------- reminder rules ----------

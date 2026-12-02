@@ -3,12 +3,14 @@
   "use strict";
   var O = window.OMPS, t = O.t;
   var view = document.getElementById("view");
-  var state = { tab: "pending", person_id: "", page: 1 };
+  var state = O.keep("review", { tab: "pending", person_id: "", page: 1 });
   var data = null, picked = {};
 
   /* sub-pages: review (pending / reviewed), statistics (perfstats.js), leave (leaves.js) */
-  var PAGES = [["review", "perf.st.tab_review"], ["stats", "perf.st.tab"], ["leaves", "leave.tab"]];
-  var page = O.qs("view") === "stats" || O.qs("view") === "leaves" ? O.qs("view") : "review", built = {};
+  // 请假管理 is its own page under 组织与人员管理 since v0.54
+  var PAGES = [["review", "perf.st.tab_review"], ["stats", "perf.st.tab"]];
+  var sub = O.keep("review-view", { view: "review" }, { view: "view" });
+  var page = O.qs("view") === "stats" ? "stats" : (sub.view === "stats" ? "stats" : "review"), built = {};
   var jumpId = 0; // result to flash after the list loads (-1: wait for its tab)
   function frame() {
     view.innerHTML = '<div class="subnav" style="border:1px solid var(--line);border-radius:4px" id="rv_tabs" role="tablist">' +
@@ -22,6 +24,7 @@
   }
   function show(p) {
     page = p;
+    sub.view = p;
     var bs = document.querySelectorAll("#rv_tabs [data-page]");
     for (var i = 0; i < bs.length; i++) { var on = bs[i].getAttribute("data-page") === p; bs[i].classList.toggle("on", on); bs[i].setAttribute("aria-selected", on ? "true" : "false"); }
     // each sub-page shows alone (the inline display:grid would override the hidden attribute)
@@ -35,7 +38,6 @@
     if (built[p]) return;
     built[p] = true;
     if (p === "stats") O.perfStats.mount(document.getElementById("rv_page_stats"));
-    else if (p === "leaves") O.perfLeaves.mount(document.getElementById("rv_page_leaves"));
     else { shell(); if (!jumpId) load(); }
   }
 

@@ -29,7 +29,7 @@ $icon = function ($k, $s = 16) {
 };
 // theme (phase 7): main colour, menu / top bar style, light or dark, logo
 $theme = class_exists('Omps\\Modules\\Custom\\Services\\ThemeService') ? \Omps\Modules\Custom\Services\ThemeService::shell($u['id'])
-    : array('mode' => 'auto', 'theme_attr' => '', 'classes' => '', 'css' => '', 'logo' => '');
+    : array('mode' => 'light', 'theme_attr' => 'light', 'classes' => '', 'css' => '', 'logo' => '');
 $boot['theme'] = $theme['mode'];
 ?><!doctype html>
 <html lang="<?= e(Lang::locale()) ?>"<?= $theme['theme_attr'] !== '' ? ' data-theme="' . e($theme['theme_attr']) . '"' : '' ?>>
@@ -66,7 +66,7 @@ $boot['theme'] = $theme['mode'];
         <?php endif; ?>
       <?php endforeach; ?>
     </nav>
-    <button type="button" class="collapse" data-a="collapse"><span class="lbl"><?= e(__('layout.collapse')) ?></span></button>
+    <button type="button" class="collapse" data-a="collapse" id="navBtn" title="<?= e(__('layout.collapse')) ?>" aria-label="<?= e(__('layout.collapse')) ?>"><span class="nav-l"><?= $icon('navl') ?></span><span class="nav-r"><?= $icon('navr') ?></span></button>
   </aside>
   <div class="main">
     <header class="top">
@@ -74,7 +74,7 @@ $boot['theme'] = $theme['mode'];
       <div class="crumb"><?php if ($group !== ''): ?><span class="gp"><?= e($group) ?> / </span><?php endif; ?><b><?= e($title) ?></b></div>
       <div class="tools">
         <button type="button" class="tbtn" data-a="bell" id="bellBtn" title="<?= e(__('notify.bell')) ?>" aria-label="<?= e(__('notify.bell')) ?>"><?= $icon('bell') ?><em id="bellN"></em></button>
-        <button type="button" class="tbtn" data-a="themeMenu" title="<?= e(__('theme.switch')) ?>" aria-label="<?= e(__('theme.switch')) ?>"><?= $icon('theme') ?></button>
+        <button type="button" class="tbtn thbtn" data-a="themeToggle" title="<?= e(__($theme['mode'] === 'dark' ? 'theme.to_light' : 'theme.to_dark')) ?>" aria-label="<?= e(__('theme.switch')) ?>"><span class="th-sun"><?= $icon('sun') ?></span><span class="th-moon"><?= $icon('moon') ?></span></button>
         <button type="button" class="tbtn" data-a="langMenu"><?= $icon('globe') ?><span class="hide-s"><?= e(\Omps\Modules\System\Services\LanguageService::name(Lang::locale())) ?></span></button>
         <button type="button" class="tbtn" data-a="userMenu"><span class="av"><?= e(mb_substr($u['name'], 0, 1)) ?></span><span class="hide-s"><?= e($u['name']) ?></span></button>
       </div>

@@ -168,7 +168,7 @@ class Scheduler
         return $u ? $u['name'] : (string) DB::value('SELECT display_name FROM users WHERE id = ?', array((int) $id));
     }
 
-    // ---------- issued items ----------
+    // ---------- 工作事项 (sent down or reported up) ----------
 
     /** Interval reminders chosen by the sender (更多选项): every workday 09:00, twice a day, every 2 work hours. */
     public static function intervalTriggers($freq, WorkCalendar $cal)
@@ -189,9 +189,9 @@ class Scheduler
     private static function openRecipients()
     {
         $since = date('Y-m-d H:i:s', self::$now - 86400 * 90);
-        return DB::select("SELECT ir.id AS rid, ir.user_id, ir.read_at, ir.done_at, i.id, i.title, i.kind, i.need_reply, i.due_at, i.remind_freq, i.sender_id, i.created_at, i.overdue_told
+        return DB::select("SELECT ir.id AS rid, ir.user_id, ir.read_at, ir.done_at, i.id, i.title, i.kind, i.need_reply, i.due_at, i.remind_freq, i.sender_id, i.sent_at, i.overdue_told
             FROM issue_recipients ir JOIN issues i ON i.id = ir.issue_id
-            WHERE i.status = 'active' AND i.created_at >= ? AND ir.done_at IS NULL AND (i.need_reply = 1 OR ir.read_at IS NULL)
+            WHERE i.status = 'active' AND i.sent_at >= ? AND ir.done_at IS NULL AND (i.need_reply = 1 OR ir.read_at IS NULL)
             ORDER BY i.id, ir.id", array($since));
     }
 
@@ -203,7 +203,7 @@ class Scheduler
             $link = '/affairs/issues?id=' . $id;
             $params = array('title' => (string) $r['title'], 'sender' => self::userName($r['sender_id']), 'due' => $r['due_at'] === null ? '' : substr((string) $r['due_at'], 0, 16));
             $uid = array((int) $r['user_id']);
-            $created = self::ts($r['created_at']);
+            $created = self::ts($r['sent_at']);
             $due = $r['due_at'] === null ? null : self::ts($r['due_at']);
             $order = (int) $r['need_reply'] === 1;
             if ($order && $due !== null && $due < self::$now) {
@@ -237,7 +237,7 @@ class Scheduler
                     $names[] = self::userName($r['user_id']);
                 }
                 self::$sent += Notify::send(array((int) $rows[0]['sender_id']), 'issue_overdue_list', array('title' => (string) $rows[0]['title'], 'n' => count($names),
-                    'names' => array_slice($names, 0, 10)), '/affairs/issues?tab=sent&id=' . $id, 'issue', $id, null, 'warn',
+                    'names' => array_slice($names, 0, 10)), '/affairs/issues?id=' . $id, 'issue', $id, null, 'warn',
                     'issue_overdue_list:issue#' . $id);
                 DB::table('issues')->where('id', $id)->update(array('overdue_told' => 1));
             }
@@ -257,7 +257,7 @@ class Scheduler
             $until = WorkCalendar::addDays($now, 45);
             $rules = RuleService::active();
             $cands = array();
-            $created = self::ts($issue['created_at']);
+            $created = self::ts($issue['sent_at'] !== null ? $issue['sent_at'] : $issue['created_at']);
             $due = $issue['due_at'] === null ? null : self::ts($issue['due_at']);
             $order = (int) $issue['need_reply'] === 1;
             $add = function ($triggers, $base, $max, $stopAt = null) use (&$cands, $cal, $now, $until) {

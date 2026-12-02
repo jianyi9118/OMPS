@@ -4,7 +4,7 @@
   var O = window.OMPS, t = O.t;
   var view = document.getElementById("view");
   if (!view || view.getAttribute("data-page") !== "i18n") return;
-  var st = { tab: O.qs("tab") === "entries" ? "entries" : "langs", code: O.qs("lang") || "", module: "", kw: "", missing: false, page: 1 };
+  var st = O.keep("i18n", { tab: O.qs("tab") === "entries" ? "entries" : "langs", code: O.qs("lang") || "", module: "", kw: "", missing: false, page: 1 }, { tab: "tab", code: "lang" });
   var L = null, changes = {};
 
   function modLabel(m) {

@@ -11,7 +11,18 @@ class PerformanceController extends Controller
 {
     public function reviewPage(Request $req)
     {
-        return $this->renderPage($req, 'Performance::review', 'menu.perf_review', array(), array('plan', 'perf', 'perfstats', 'leaves', 'review'));
+        // 请假管理 moved to 组织与人员管理 (v0.54): old links open it there
+        if ($req->str('view') === 'leaves') {
+            $id = $req->str('id');
+            return \Omps\Core\Response::redirect(url('/org/leaves', ctype_digit($id) ? array('id' => $id) : array()));
+        }
+        return $this->renderPage($req, 'Performance::review', 'menu.perf_review', array(), array('plan', 'perf', 'perfstats', 'review'));
+    }
+
+    /** 组织与人员管理 → 请假管理: approve the applications of my people, record leave for them. */
+    public function leavesPage(Request $req)
+    {
+        return $this->renderPage($req, 'Performance::review', 'menu.leaves', array(), array('leaves', 'leavemgr'));
     }
 
     public function mine(Request $req)
@@ -64,6 +75,11 @@ class PerformanceController extends Controller
     public function editApprove(Request $req)
     {
         return PerformanceService::editApprove($req, $this->idParam($req), $req->body);
+    }
+
+    public function superiorEdit(Request $req)
+    {
+        return PerformanceService::superiorEdit($req, $this->idParam($req), $req->body);
     }
 
     public function returnMany(Request $req)

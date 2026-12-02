@@ -1,6 +1,6 @@
 # OMPS Design Document
 
-Design document for the Organization Management Platform (OMPS · Organization Management & Performance System). Design version **v0.50**, 2026-12-01.
+Design document for the Organization Management Platform (OMPS · Organization Management & Performance System). Design version **v0.57**, 2026-12-02.
 
 This document explains **why the system is designed the way it is and what rules each feature follows**: architecture, permissions, plans and results, reports, reminders, devices, customization, multiple languages, interface conventions, and the implementation record of each phase. Other documents:
 
@@ -23,9 +23,9 @@ This document explains **why the system is designed the way it is and what rules
 - [05 Permission checks for one request](#05-permission-checks-for-one-request)
 - [06 Roles and permissions](#06-roles-and-permissions)
 - [07 Database design](#07-database-design)
-- [08 Plan levels and weight calculation](#08-plan-levels-and-weight-calculation)
+- [08 Plan levels and completion](#08-plan-levels-and-completion)
 - [09 Plans and results](#09-plans-and-results)
-- [10 Reports, notebook and issued items](#10-reports-notebook-and-issued-items)
+- [10 Reports and work items](#10-reports-and-work-items)
 - [11 File storage and management](#11-file-storage-and-management)
 - [12 Approval workflow state machine](#12-approval-workflow-state-machine)
 - [13 Reminder engine, bell and follow-up](#13-reminder-engine-bell-and-follow-up)
@@ -503,7 +503,6 @@ erDiagram
     date end_date
     varchar time_label_mode "auto span year half q m w text"
     varchar time_label_text "entered manually, at most 20 characters"
-    decimal local_weight "percentage among sibling plans"
     decimal progress "rolled up, not entered by hand"
     enum priority
     bigint owner_person_id FK
@@ -853,7 +852,7 @@ Other system tables: `login_logs`, `login_attempts` (failure rate limiting), `op
 
 <a id="plan"></a>
 
-## 08 Plan levels and weight calculation
+## 08 Plan levels and completion
 
 Parent-child relationships are stored in `plans.parent_id` and in the closure table `plan_paths`; they are not inferred from names or dates. The level is not chosen by the user; it is determined automatically from the start and end dates.
 
@@ -881,47 +880,39 @@ flowchart TB
 | **Same-level nesting allowed** | A sub-plan can be at the same level as its parent or lower; it cannot be longer than its parent (a goal spanning years cannot be added under an annual goal). So a long-term plan can be split into several multi-year goals, and an annual goal can be split into sub-goals of any length |
 | **Who can create what length** | Heads (unit head, department head) can add sub-goals of any length and choose the executors (multiple selection allowed); a member can only add sub-plans of up to one quarter, under tasks assigned to them |
 | **Changing dates** | When progress slips, the dates can be changed directly, and the level changes with the dates; if the dates fall outside the parent's time range, the plan is still saved and a warning is shown |
-| **Dates for a new plan** | Default to one level below the parent (this year under a long-term plan, this quarter under an annual plan, and so on). "Quick time selection" fills in dates with one click: same as parent, 5 years, one year, one quarter, one month, one week, one day, limited to the parent's range |
+| **Dates for a new plan** | Default to one level below the parent (this year under a long-term plan, this quarter under an annual plan, and so on). Next to "Dates" the form shows the level worked out from the dates (such as "(Long-term)"), and a drop-down beside it fills in the dates with one click: same as parent, 5 years, one year, one quarter, one month, one week, one day, limited to the parent's range; when the dates are changed by hand the drop-down shows "Custom" |
 
-### Breaking down by period (weight calculation example)
+### Breaking down by period (completion example)
 
 ```mermaid
 flowchart TB
   L["Long-term plan 2026-2030 Digital development"]
-  A["Annual plan 2026, 20% of long-term"]
-  Q1["Q1 20%"]
-  Q2["Q2 30%"]
-  Q3["Q3 25%"]
-  Q4["Q4 25%"]
-  M1["January 30%"]
-  M2["February 30%"]
-  M3["March 40%"]
-  W["Week 12 25%"]
-  D["March 18 day plan 20%"]
+  A["Annual plan 2026"]
+  Q1["Q1"]
+  Q2["Q2"]
+  Q3["Q3"]
+  Q4["Q4"]
+  M1["January"]
+  M2["February"]
+  M3["March"]
   L --> A --> Q1 & Q2 & Q3 & Q4
   Q1 --> M1 & M2 & M3
-  M3 --> W --> D
   A -. "Skip-level breakdown, annual directly to month" .-> M1
-  
+
 ```
 
 ### Calculation rules
 
-1. **Local weight:** Each plan stores only its share relative to its sibling plans, `local_weight`. The sub-plans under the same parent plan should total 100%. The administrator can set the check mode: enforce (cannot be saved unless the total equals 100%), warn, or off.
-2. **Effective weight (calculated automatically, not stored):** multiplied along the path.
+1. **Sub-plans share equally:** The sub-plans of one parent all count the same and nothing is filled in: with n sub-plans each counts 1/n. Adding or removing a sub-plan re-divides at once; for example three sub-plans count one third each, and with a fourth they count 25% each.
+2. **Completion rolls up:** A plan's completion uses approved results only. When an assignee has an approved result on the plan, their completion percentage is used; otherwise the average of the sub-plans' completion; otherwise 0. Plan completion = the average over its assignees.
 
 ```text
-Effective weight (day plan March 18) = 20% × 20% × 40% × 25% × 20% = 0.08% (of the long-term plan)
+Completion(Q1) = ( Completion(January) + Completion(February) + Completion(March) ) / 3
+Four sub-plans, two finished (100% each), two without results: (100 + 100 + 0 + 0) / 4 = 50%
 ```
 
-1. **Progress rolls up:** A leaf plan's progress comes from the completion ratio of its approved results; parent plan progress = Σ(sub-plan local weight × sub-plan progress). A parent plan's progress is always calculated and cannot be entered by hand, so two conflicting progress values can never exist.
-
-```text
-Progress(Q1) = 30% × Progress(January) + 30% × Progress(February) + 40% × Progress(March)
-```
-
-1. **No double counting:** Each amount of completed work is counted only once, at the level where it was reported. Upper levels only apply weights; they do not add up the lower-level result entries again. If a day plan supports two parent plans at the same time, the primary relationship goes through `parent_id` and counts toward progress; the secondary relationship goes through `plan_relations` and is for display only, not counted toward progress.
-2. **Period codes:** `period_key` is used throughout (`2026`, `2026-Q1`, `2026-03`, `2026-W12`, `2026-03-18`). Weeks follow ISO weeks; this can be changed in Settings to a custom period start day. Target comparison and year-over-year comparison both use this code.
+3. **No double counting:** Each amount of completed work is counted only once, at the level where it was reported. Upper levels only take the average; they do not add up the lower-level result entries again. If a day plan supports two parent plans at the same time, the primary relationship goes through `parent_id` and counts toward progress; the secondary relationship goes through `plan_relations` and is for display only, not counted toward progress.
+4. **Period codes:** `period_key` is used throughout (`2026`, `2026-Q1`, `2026-03`, `2026-W12`, `2026-03-18`). Weeks follow ISO weeks; this can be changed in Settings to a custom period start day. Target comparison and year-over-year comparison both use this code.
 
 <a id="agg"></a>
 
@@ -937,7 +928,7 @@ Plans, from long-term down to day plans, are kept in one tree; results and the c
 | Department head | The department's long-term and annual plans; can break them down level by level into multiple multi-year goals, annual goals and sub-goals of any length (such as Jan–May) | Assigns to members of the department, **multiple selection allowed**, several people working together | Reviews members' results: can edit and approve directly, can approve in bulk |
 | Member | For tasks assigned to them, sets sub-plans of up to one quarter (quarter, month, week, day, or any period within that) | — | Records results and fills in the completion percentage on tasks and sub-plans |
 
-**Where to create:** Department heads and unit heads have "+ New plan / New main plan" on both the "My tasks" and "Plans & Results" pages, and executors can be multi-selected (in "My tasks", the user is ticked by default). Members do not have this button; they can only add sub-plans of up to one quarter under tasks assigned to them. **The level is not chosen**: fill in the start and end dates and the system determines it automatically (see [section 08](#plan)). Dates default to one level below the parent; you can also click "Quick time selection": same as parent, 5 years, one year, one quarter, one month, one week, one day. When there is a parent plan, the dates do not go beyond the parent plan's time range (for example, under the 2027 annual plan, the default is Q1 2027).
+**Where to create:** Department heads and unit heads have "+ New plan / New main plan" on both the "My tasks" and "Plans & Results" pages, and executors can be multi-selected (in "My tasks", the user is ticked by default). Members do not have this button; they can only add sub-plans of up to one quarter under tasks assigned to them. **The level is not chosen**: fill in the start and end dates and the system determines it automatically (see [section 08](#plan)). Dates default to one level below the parent; you can also pick a length in the "Dates" drop-down: same as parent, 5 years, one year, one quarter, one month, one week, one day, custom. When there is a parent plan, the dates do not go beyond the parent plan's time range (for example, under the 2027 annual plan, the default is Q1 2027).
 
 **Several people working together:** When a task is assigned to several people, each person sets their own sub-plans and records their own results. The task's completion percentage = the average of each person's completion percentage; the task page lists each person's results separately.
 
@@ -964,7 +955,7 @@ Everything from long-term plans to day plans is on this one page. Users can crea
 ![9.4 Plans & Results (one page, tree view)](design/ch09-5.png)
 
 - **Filters:** This week, This month, This year, All; can filter by department and person; the search box searches both plan names and result content. When filtering, the parents of matching plans are also shown (in gray), so you can see which task a plan belongs to.
-- **Direct actions:** Clicking the add-sub-plan icon (+) opens a row of input boxes under that row; fill in the name, executors (multiple selection), time and share to add it. For plans the user is responsible for, the percentage can be changed directly in the "Done" column; clicking the record-results icon opens the dialog from 9.3.
+- **Direct actions:** Clicking the add-sub-plan icon (+) opens a row of input boxes under that row; fill in the name, executors (multiple selection) and time to add it. For plans the user is responsible for, the percentage can be changed directly in the "Done" column; clicking the record-results icon opens the dialog from 9.3.
 - **Unit plans and department plans:** The name is followed by "Unit" or the department name; departments can also have their own long-term plans.
 
 <a id="plan-views"></a>
@@ -986,7 +977,7 @@ Plans can be split into projects first and then years (long-term plan → projec
 | Main plan | A main plan (a plan at the top) heads its group with its own row, and the grouping happens inside it. Read by time or project it is the outermost level; read by person or department, the person or department comes first and the main plan below, for example "MICHAEL › 2026-2030 plan › OMPS development › 2026". Main plans and projects also appear under their own assignees; where a person has nothing else under them, they are a single row |
 | Picking a plan | A main plan can be picked on the left of the toolbar to see only it and what is under it; "All" by default |
 | Projects and period plans | Decided from the dates: a plan that is exactly one whole day, week, month, quarter, year or several whole years, and shorter than its parent, is a **period plan** (a slice of its parent's time); anything else is a **project** (for example as long as its parent, or 1 March – 30 November). A main plan of whole periods is a period plan |
-| Chosen by hand | When a plan is created or edited, the "Kind" line shows the system's choice; click the other one to change it, or "Back to automatic". A hand choice is kept; choosing what the system would choose keeps it automatic, so it follows later date changes |
+| Chosen by hand | When a plan is created or edited, the "Kind" drop-down shows the system's choice; pick the other one to change it, and pick the system's choice again to go back to automatic. A hand choice is kept; choosing what the system would choose keeps it automatic, so it follows later date changes |
 | Which period | Each plan sits in its own period: a whole year in that year, a whole month in that month; plans with uneven dates sit in the smallest period that holds them and show their dates. Plans longer than a year have no period of their own: they are listed directly under their main plan or project, before the years; no "several years" group is made up. A week across two months belongs to the month of its Thursday, as in the report statistics |
 | Order | Early to late: plans and groups on one level (periods, projects, main plans) are listed by their start date, the longer one first when they start on the same day; people and departments by name |
 | Time down to | Year, quarter, month, week, day. With "month", week and day plans are listed directly under their month |
@@ -1003,6 +994,7 @@ Department heads handle results submitted by members here: they can edit and app
 ![9.5 Results review](design/ch09-6.png)
 
 - **Edit and approve:** Open the submission; the department head can change the completion percentage and the result text directly and click "Save and approve". The original submission is kept in the history, and the submitter receives an "Edited and approved" notification.
+- **Edited by a superior (v0.57):** When the results of a plan are viewed in "Plans & results", department heads and unit heads see an "Edit" button on the results of people in their scope (submitted, approved or returned) and can change the completion percentage, the results, the problems and the next steps. The state stays; an approved result simply takes the new text, so reports and completion use it at once. The person gets a "{superior} edited your results" message and sees the new text in their own result; before and after go into the result history ("Edited by a superior") and the system log ("Results edited by a superior"). A draft not yet submitted is visible only to its writer and cannot be edited by others; when nothing changed there is no message and no log entry.
 - **Bulk approve:** Tick several entries and click "Bulk approve"; one confirmation is enough. Returning requires a reason (several entries can share one reason).
 - **Log:** Each approval, return and edit is recorded separately in the operation log; edits record the content before and after the change.
 
@@ -1010,7 +1002,7 @@ Department heads handle results submitted by members here: they can edit and app
 
 #### 9.5.1 Execution statistics (v0.48)
 
-The "Results review" menu item is renamed **Review & statistics**; the page has three sub-pages: **Review**, **Statistics** and **Leave**. Statistics covers the people in the reviewer's scope (with a login, not the reviewer), per person: how many assigned plans were executed and how many were not, how many daily, weekly, monthly, quarterly and annual reports were due, submitted and missing, and the percentages. Every figure can be opened to see exactly which ones.
+The "Results review" menu item is renamed **Review & statistics**; the page has two sub-pages: **Review** and **Statistics** (leave management was the third one; v0.54 moved it to "Organization & Staff → Leave management"). Statistics covers the people in the reviewer's scope (with a login, not the reviewer), per person: how many assigned plans were executed and how many were not, how many daily, weekly, monthly, quarterly and annual reports were due, submitted and missing, and the percentages. Every figure can be opened to see exactly which ones.
 
 | Part | Content |
 |---|---|
@@ -1031,7 +1023,7 @@ The "Results review" menu item is renamed **Review & statistics**; the page has 
 | Colours | 90% and above green, 60%–90% amber, below 60% red; the numbers are always shown, never colour alone |
 | Permission | Same as results review (`perf.audit`): department heads see their department and its sub-departments, unit heads the whole unit |
 | Holidays and make-up workdays | Set by the super admin per year in System → Settings → Holidays and make-up workdays: days off are not workdays, make-up workdays (e.g. a weekend worked in exchange) are. Changes apply at once to reminders and statistics |
-| Leave applications | Everyone applies in My affairs → My leave (type, dates, reason; whole days) and can change or withdraw the application until it is decided. The leader who reviews the person's results gets a notification and a to-do, and approves or rejects it in Review & statistics → Leave → Waiting (a reason is required to reject); the person is told the result. Unit heads have nobody above them, so their leave applies at once |
+| Leave applications | Everyone applies in My affairs → My leave (type, dates, reason; whole days) and can change or withdraw the application until it is decided. The leader who reviews the person's results gets a notification and a to-do, and approves or rejects it in Organization & Staff → Leave management → Waiting (a reason is required to reject); the person is told the result. Unit heads have nobody above them, so their leave applies at once |
 | Recorded by the leader | Leaders can also record leave for their people directly in Leave; it applies at once and can be changed or deleted. Waiting and approved leave of one person cannot overlap |
 | What leave does | Only approved leave counts: no daily report is expected and no daily reminder is sent on a day of leave; when the whole week, month, quarter or year is leave, that report is not expected either |
 
@@ -1039,13 +1031,13 @@ The "Results review" menu item is renamed **Review & statistics**; the page has 
 
 |   |   |
 |---|---|
-| Completion percentage | Filled in by the user. When there are sub-plans, the system calculates a suggested value from the sub-plan shares and shows it next to the input box; click "Use" to fill it in |
+| Completion percentage | Filled in by the user: drag the progress bar, or type the number in the box on its right (two decimals allowed); the two stay in step. When there are sub-plans, the system calculates a suggested value from the average completion of the sub-plans and shows "Use the reference xx%" right of the box; one click fills it in |
 | Several people working together | Task completion percentage = the average of the executors' completion percentages |
 | Results summary | The upper part of the dialog lists only the results the user has written for sub-plans at all levels under this task, in time order; the original results of the sub-plans are not changed |
 | Reminders | Before 17:00 each day, the user is reminded if today's day plan has no results yet; week, month, quarter and annual plans are reminded one working day before they end |
-| Time display | The time in the list is shown from the plan's start and end dates: when it is exactly a whole year, quarter, month or week (Monday to Sunday), the name is shown (such as "2026", "Q4", "November", "Week 47"); otherwise the exact dates are shown (such as "11-01 – 11-20", with the year when it spans years). The period is calculated by the system from the dates, and the list updates immediately after the dates change.<br>**It can also be set by hand**: when editing a plan, "Time display" defaults to "Auto"; when the period is long, click a short form the system offers based on the dates (such as "2025–2030", "2026", "First half", "Q1", "November", "Week 47"), or type your own (up to 20 characters). Short forms follow the language switch and date changes, and revert to "Auto" automatically when the dates change so that they no longer apply; your own text is shown as typed, and after the dates change the system asks you to confirm it. The plan details also show the exact dates |
+| Time display | The time in the list is shown from the plan's start and end dates: when it is exactly a whole year, quarter, month or week (Monday to Sunday), the name is shown (such as "2026", "Q4", "November", "Week 47"); otherwise the exact dates are shown (such as "11-01 – 11-20", with the year when it spans years). The period is calculated by the system from the dates, and the list updates immediately after the dates change.<br>**It can also be set by hand**: when creating or editing a plan, "Time display" is one input box holding what the system generates from the dates (such as "2026–2030"), and it follows date changes; just overwrite it with your own text (up to 20 characters), or clear it to go back to automatic. Short forms chosen earlier (such as "First half") are kept. Short forms follow the language switch and date changes, and revert to "Auto" automatically when the dates change so that they no longer apply; your own text is shown as typed, and after the dates change the system asks you to confirm it. The plan details also show the exact dates |
 | Beyond the parent's time | A sub-plan whose time goes beyond the parent plan can still be saved; the system shows a yellow notice stating the parent plan's time range; the times before and after the change are recorded in the operation log |
-| Editing and deleting sub-plans | Sub-plans the user added can be edited (name, time, time display, share, target, work content) and deleted. On deletion, the sub-plans under it are deleted too, unsubmitted result drafts are deleted too, and attachments are moved to the recycle bin (recoverable within 30 days). If anything under it has submitted or approved results, it cannot be deleted until they are withdrawn; approved results can only be withdrawn after the head returns them. Members cannot edit or delete tasks assigned by a head |
+| Editing and deleting sub-plans | Sub-plans the user added can be edited (name, time, time display, target, work content) and deleted. On deletion, the sub-plans under it are deleted too, unsubmitted result drafts are deleted too, and attachments are moved to the recycle bin (recoverable within 30 days). If anything under it has submitted or approved results, it cannot be deleted until they are withdrawn; approved results can only be withdrawn after the head returns them. Members cannot edit or delete tasks assigned by a head |
 | History | Every save, submission, edit, approval and return is recorded and can be viewed and compared; editing and deleting plans is recorded in the operation log |
 
 > [!NOTE]
@@ -1053,9 +1045,9 @@ The "Results review" menu item is renamed **Review & statistics**; the page has 
 
 <a id="report"></a>
 
-## 10 Reports, notebook and issued items
+## 10 Reports and work items
 
-Reports can be generated for any period, any tasks and any people: the system goes task by task, listing lower-level tasks and results, and the report can be annotated, printed and downloaded. All reports are saved in the "Report list", and reports can also be created by hand and report documents uploaded. The notebook is for the user's own notes, which can be submitted to the superior when needed; issued items are reminders, documents and instructions with deadlines that superiors send to subordinates. New messages in both directions go to the bell ([section 13](#remind)).
+Reports can be generated for any period, any tasks and any people: the system goes task by task, listing lower-level tasks and results, and the report can be annotated, printed and downloaded. All reports are saved in the "Report list", and reports can also be created by hand and report documents uploaded. Work items are for matters outside the plans: written for yourself first, then reported to the superior or sent down to staff when needed. New messages in both directions go to the bell ([section 13](#remind)).
 
 ### 10.1 Report criteria
 
@@ -1098,7 +1090,7 @@ Each of the three criteria can be set to "All", "Multiple" or "One", in any comb
 
 ### 10.5 Report list (report history)
 
-The Reports page has two sub-pages: **Report list** (default) and **Generate by criteria**. Generated reports are saved to the report list automatically, with no separate save click needed; reports can also be created by hand.
+The Reports page has two sub-pages: **Report list** (default) and **Generate by criteria**. In "Generate by criteria" the conditions (period, tasks, people and the "Generate report" button) are on the left and the report preview fills the right; on opening, a report for the default conditions (this year, all tasks, all people) is shown at once. "Generate report" only refreshes the preview and stores nothing; "Save" above the preview puts it into the report list (with the conditions of the preview, the data read at the moment of saving) and then opens it for editing the texts, printing and downloading. Reports can also be created by hand.
 
 ![10.5 Report list (report history)](design/ch10-2.png)
 
@@ -1149,105 +1141,71 @@ erDiagram
   
 ```
 
-### 10.7 Notebook
+### 10.7 Work items
 
-Each person's own notebook. What is written is **visible only to the writer** by default; when the superior needs to know, one button submits it, and after reading, the superior can write a comment. The menu is under "My affairs" on the left.
+Everything that is not part of plans and results is written here: first for yourself; when needed, one button **reports it to your superior** or **sends it down to your staff**, and the same page shows who has read it, commented, completed it and replied. The former "Notebook" and "Issued items" were merged into this page in v0.52. The menu is under "My affairs" on the left.
 
-![10.7 Notebook](design/ch10-3.png)
+![10.7 Work items · Written by me (results after sending down)](design/ch10-3.png)
 
-| Rule | Description |
-|---|---|
-| **Writing and saving** | Title + body, optionally linked to one of the user's own tasks. Click "Save"; when switching to another note the system saves automatically, so nothing is lost |
-| **Visible only to the writer** | Unsubmitted notes are visible only to the writer. Superiors, the unit head and the super admin cannot see them in the interface |
-| **Submit to superior** | The button shows the recipient's name directly, decided by the system: member → head of their department; department head → unit head; the unit head has no superior, so their notes stay with them. After submission the recipient gets a to-do and a notification |
-| **After submission** | The note is locked and cannot be changed or deleted. Before the recipient reads it, it can be "Withdrawn"; after withdrawal it is visible only to the writer again and can be edited further |
-| **Superior reading** | Department heads and the unit head have an extra sub-page "Received notes" (the unread count is shown on the tab). After opening one, they can write a comment (optional) and click "Read"; the submitter gets a notification and sees the comment below the note |
-| **After being read** | Kept as a record and cannot be changed or deleted; to keep writing, click "Copy as new note" |
-| **Log** | Creating, submitting, withdrawing, reading and deleting are recorded in the operation log, with only the title and action, not the body |
-
-### 10.8 Notebook data table
-
-```mermaid
-erDiagram
-  users ||--o{ notes : "writes"
-  notes {
-    bigint id PK
-    bigint owner_id FK "writer"
-    varchar title
-    longtext body
-    bigint plan_id FK "linked task, nullable"
-    enum status "private submitted read"
-    bigint submitted_to FK "submitted to, decided by the system by department"
-    datetime submitted_at
-    datetime read_at
-    text reply "comment"
-    datetime created_at
-    datetime updated_at
-  }
-  
-```
-
-> [!NOTE]
-> In actual development, both the note list and the read endpoint filter by "the user's own, or submitted to the user"; no role can bypass this rule to see someone else's private notes in the interface.
-
-### 10.9 Issued items (superior → subordinate)
-
-The menu is under "My affairs" on the left. Everyone has "Received"; department heads and the unit head have an extra sub-page "Issued by me". One form can send three kinds of things, and the system classifies them automatically by content:
-
-| Type | How to send | What the recipient does |
-|---|---|---|
-| **Reminder** | Write only a title and content, choose "Read only" | Opening it marks it as read |
-| **Document** | Upload a document, choose "Read only" | Open, preview or download; opening it marks it as read |
-| **Instruction** | Choose "Complete and reply", fill in a deadline | Write the completion status (materials can be uploaded) and click "Complete and reply"; until it is done, the system follows up according to the rules ([13.2](#remind)) |
-
-![10.9 Issued items (superior → subordinate)](design/ch10-4.png)
+The left side has two sub-pages: **Written by me** (All / Only me / Sent / Not finished) and **Received** (To do / All, with the number to do on the tab). A small tag on each item shows its direction: "Only me", "↑ Reported to (name)", "↓ Sent to n", "↓ From (name)", "↑ Reported by (name)". The open item is on the right.
 
 | Rule | Description |
 |---|---|
-| **Who to issue to** | Department head: people in their department (including groups); unit head: people in the whole unit, with "All department heads" and "Everyone" quick selections. Members cannot issue items; to report upward they use the notebook |
-| **Issue form** | Title, content, documents (optional), recipients, requirement (Read only / Complete and reply), deadline. Follow-up frequency is under "More options", default "System automatic" |
-| **Issued by me** | Each row shows progress (read x/n or done x/n) and the number of overdue recipients; icons: View (each person's read, done, reply, attachments, reminder count and next reminder) · Nudge · Withdraw |
-| **Nudge** | Sent only to people who have not yet read (reminders, documents) or not yet completed (instructions); the same person can be nudged at most once per hour, to avoid flooding |
-| **Withdraw** | Recipients get a withdrawal notification; the item turns gray, no longer needs handling, and follow-ups stop |
-| **Files** | Saved to `D:\OMPS\files\Issued items\sender\title\uploader\`. The sender's documents are visible to all recipients; materials in replies are visible only to the sender and the uploader |
-| **Log** | Issuing, nudging, withdrawing, and completing and replying are recorded in the operation log |
+| **Writing** | Everyone can write. Title, text, attachments, and under "More options" a link to one of your own plans. By default **only you can see it**; switching to another item saves automatically. Not even the unit head or the super admin can see someone else's unsent items |
+| **Report up** | The button names the recipient, decided by the system: member → head of their department (searching upward); department head → unit head; the unit head has no superior. Opening it counts as read and the writer is told; the superior may write one comment (optional), and the writer is told |
+| **Send down** | Only with the "Work items · Send down" permission (by default department heads and unit heads). Department heads send to people in their department (including groups), unit heads to the whole unit, with "All" and "All department heads" shortcuts. One of two requirements: **Read only** (opening it finishes it, no reply) or **Complete and reply + deadline** (describe what was done, attachments allowed). The reminder frequency is under "More options", "Automatic" by default |
+| **Results** | After sending, the results are shown below: progress (Read x/n or Completed x/n, number overdue) and, for each person, read, completed, reply, attachments, reminders sent and the next reminder; a reported item shows when the superior read it and the comment |
+| **Forward to my staff** | When a department head receives an item sent down from above, "Forward to my staff" copies the title, text and attachments into a new draft (the deadline is kept) and opens the send window at once to choose people in the department. An unsent forward is reused when the button is clicked again. The original sender sees "Forwarded to n, a/n finished" in the "Forwarded" column of the results |
+| **After sending** | The content is locked and cannot be changed or deleted; to keep writing, "Copy to a new item" (attachments come along) |
+| **Withdraw** | Decided by the system: if nobody has opened it yet, the item goes back to "Only me", the messages are taken back, and it can be changed and sent again; if someone has opened it, it becomes "Withdrawn" and stays as a record, people who had not finished are told, and reminders stop |
+| **Nudge** | For items sent down only. Goes only to people who have not read it (read only) or not finished it (complete and reply); at most once an hour per person |
+| **To-dos and red numbers** | Received items not opened yet, and items to complete that are not done, are to-dos; the number on the menu is the count of these |
+| **Reminders** | The reminder rules (item not opened, item due, item overdue) apply to reported and sent-down items alike ([section 13](#remind)) |
+| **Files** | Saved to `D:\OMPS\files\Work items\writer\title\uploader\` (attachments from before v0.52 stay in the former "Issued items" folder). Item attachments are visible to the writer and the recipients; reply materials only to the writer and the uploader |
+| **Logs** | Creating, deleting, reporting, sending, replying, nudging and withdrawing are logged with the title and the action only, never the text |
 
-### 10.10 Issued items data tables
+![10.7 Work items · Received (complete and reply)](design/ch10-4.png)
+
+### 10.8 Work items data tables
 
 ```mermaid
 erDiagram
   issues ||--o{ issue_recipients : "recipients"
-  issue_recipients ||--o{ issue_nudges : "nudge records"
+  issues ||--o{ issues : "forwarded"
   issues {
     bigint id PK
-    bigint sender_id FK
+    bigint sender_id FK "writer"
+    enum direction "up reported, down sent down, empty = not sent"
+    enum kind "tip doc order, classified by the system for message texts"
     varchar title
-    longtext body
+    mediumtext body
+    bigint plan_id FK "related plan, nullable"
+    bigint source_id FK "forwarded from, nullable"
     tinyint need_reply "0 read only, 1 complete and reply"
     datetime due_at "deadline, nullable"
     enum remind_freq "auto day half 2h"
-    enum status "active withdrawn"
+    enum status "draft active withdrawn"
+    datetime sent_at "time sent"
+    datetime withdrawn_at
     datetime created_at
+    datetime updated_at
+    int version
   }
   issue_recipients {
     bigint id PK
     bigint issue_id FK
     bigint user_id FK
-    datetime read_at
-    datetime done_at
-    text reply
+    datetime read_at "opened"
+    datetime done_at "completed and replied, or commented"
+    text reply "what was done, or the comment"
+    int nudge_count
+    datetime nudged_at
   }
-  issue_nudges {
-    bigint id PK
-    bigint recipient_id FK
-    bigint nudged_by FK
-    datetime created_at
-  }
-  
+
 ```
 
 > [!NOTE]
-> Attachments use the file table's business link (biz_type = issue), and like other modules they are deduplicated and go to the recycle bin.
+> Lists and reads filter on "written by me, or sent to me"; drafts have no recipients, so no role can see someone else's drafts. Attachments use the business links of the file table (biz_type = issue / issue_reply); copying and forwarding only add links, files are not stored twice.
 
 <a id="files"></a>
 
@@ -1393,7 +1351,7 @@ flowchart TB
   DUE --> R2["Check plans due and overdue"]
   DUE --> R3["Check review to-dos past their time limit"]
   DUE --> R4["Licenses and dynamic date fields expiring"]
-  DUE --> R6["Issued items unread, instructions due and overdue"]
+  DUE --> R6["Work items unread, due and overdue"]
   DUE --> R5["Backup, clean-up"]
   R1 & R2 & R3 & R4 & R6 --> RULE["Compute trigger points and recipients by rule"]
   RULE --> KEY["Build dedup key from rule, object, recipient, trigger point"]
@@ -1419,7 +1377,7 @@ Whether it was reported up by a subordinate or sent down by a superior, everythi
 
 #### How users see messages promptly
 
-- The page asks the server for the unread count every 60 seconds (plain AJAX, no extra extensions needed)
+- The page asks the server for the to-do and unread counts every 60 seconds (plain AJAX, no extra extensions needed)
 - When there are new messages, the bell number increases and a 5-second pop-up appears in the lower right corner
 - The unread count is shown in front of the browser tab title, e.g. "(3) Sample City Data Center", so it is visible even when the window is in the background
 - Messages produced while the user is not logged in are kept on the server and shown at the next login
@@ -1427,9 +1385,24 @@ Whether it was reported up by a subordinate or sent down by a superior, everythi
 #### After clicking
 
 - Clicking a message opens the corresponding page and sub-page directly, scrolls the item into view and highlights it in yellow ([section 17 jump-to-item](#ui)), and marks the message as read
-- When an issued item is opened, the related bell messages are marked as read automatically
+- When a work item is opened, the related bell messages are marked as read automatically
 - "Mark all as read" clears everything at once
-- Items that need action also go into "To-dos" and move to "Handled" once dealt with
+- Items that need action also go into "To-dos & notices · To do" and move to "Handled" once dealt with
+
+#### To-dos & notices (v0.53)
+
+"To-dos" and "My notifications" are one page, "**To-dos & notices**", with three sub-pages:
+
+| Sub-page | Content |
+|---|---|
+| **To do** | What I have to act on (read live from the business data). Messages about the same matter (sent down, reported, nudges, due and overdue reminders, review waiting too long) are not counted again; they are written under its row: the latest one and "reminded n times". Once handled the item moves to "Handled" and those messages are read (also when someone else handled it, e.g. another reviewer) |
+| **Notices** | Messages that only tell me a result: results approved or returned, leave approved, the other side finished or commented, a repair done, a licence expiring... "Unread" lists only these; "All" lists every message, those belonging to a to-do tagged "In To do". "Mark all as read" |
+| **Handled** | Items I have handled and their outcomes, newest first |
+
+- **One number:** the menu, the bell and the browser title show "to do + unread notices"; one matter is never counted twice.
+- **The bell:** the 3 most urgent to-dos first, then the 5 newest notices, and "View all".
+- **How it is decided:** a message belongs to a to-do when both point at the same record (the same work item, result, leave, profile change, plan, person, repair or hardware change); the system decides, nothing to set.
+- "Reminder settings" (pop-ups, quiet hours) sits at the right end of the sub-page bar (To do · Notices · Handled); the sub-pages show no hint text, the same as in the user menu. The old "To-dos" and "My notifications" addresses open the matching sub-page.
 
 ### 13.2 Follow-up on instructions with a deadline
 
@@ -1460,7 +1433,7 @@ Trigger times are **not entered as text**; they are chosen from drop-downs: base
 | Base (determined by the reminder type) | Available trigger options | Examples |
 |---|---|---|
 | **By due date / deadline** <br>plan due, plan overdue, license expiring, issued instruction due / overdue, custom date fields | N [days / working days / hours] before the due date (time of day optional when in days); on the due date [time of day]; once overdue [each working day / each day / only on overdue day N] [time of day] | 3 days before due date at 09:00; 2 hours before deadline; once overdue, each working day at 09:00 |
-| **By event time** <br>issued item unread, review to-do, record pending review, device anomaly, device fault | Immediately when it happens; N [minutes / hours / working hours / days / working days] after it happens (time of day optional when in days) | 4 working hours after issue; 24 hours after submission; immediately when a difference is detected |
+| **By event time** <br>work item unread, review to-do, record pending review, device anomaly, device fault | Immediately when it happens; N [minutes / hours / working hours / days / working days] after it happens (time of day optional when in days) | 4 working hours after issue; 24 hours after submission; immediately when a difference is detected |
 | **Fixed cycle** <br>daily, weekly, monthly, quarterly, annual report not submitted | Each working day [time of day]; each week [weekday] [time of day]; last working day of each month [time of day]; day [N] of each month [time of day] | Each working day at 17:00; every Friday at 17:00 |
 
 - **Escalation** uses the same structure: no escalation / still unhandled after N [unit] → target / on first becoming overdue → target.
@@ -1498,7 +1471,7 @@ erDiagram
 ```
 
 > [!NOTE]
-> The reminder rules (issued item unread, issued instruction due, issued instruction overdue) are listed together with the other rules under "System → Reminder rules", and the unit head can adjust their trigger times as described in 13.3. The dedup key looks like `issue_due:issue#12:user#5:D-1`; each trigger point is sent only once.
+> The reminder rules (item not opened, item due, item overdue) are listed together with the other rules under "System → Reminder rules", and the unit head can adjust their trigger times as described in 13.3. The dedup key looks like `issue_due:issue#12:user#5:D-1`; each trigger point is sent only once.
 
 <a id="device"></a>
 
@@ -1579,7 +1552,7 @@ Goal: after switching language, every piece of system-generated text in the inte
 
 ### System-generated messages: one key per sentence, two kinds of parameters
 
-Notifications, to-dos, follow-up reminders, operation logs, and status and type names are all generated by the system and **must all switch to the selected language after a language switch**; only content users write themselves (names, plan names, titles and bodies of notes and issued items, replies, results content) is shown as entered.
+Notifications, to-dos, follow-up reminders, operation logs, and status and type names are all generated by the system and **must all switch to the selected language after a language switch**; only content users write themselves (names, plan names, titles and bodies of work items, replies, results content) is shown as entered.
 
 In this example the sample values are kept in Chinese on purpose: user content (a name, a title) is shown exactly as it was typed, in every language, while system terms are translated.
 
@@ -1643,6 +1616,7 @@ Example: the Staff records list page, with the drawer on the right editing one p
 - **B** Top toolbar, 56px: breadcrumb, bell, to-dos, language, theme, user menu.
 - **C** Sub-tab bar: holds only the sub-tab labels and does not repeat the page name (the page name is already shown in the top bar). Pages without sub-tabs do not show this bar.
 - **D** Main content area: search bar → action buttons → table → pagination; every list page has the same structure. The search bar is always: search box + "Filter" button (opens a panel: business filters, time, search scope) + tags for the active conditions, with the action buttons on the right. The pagination bar shows "N items in total" on the left, and on the right the page size (10 / 20 / 30 / 50 / 100) and « ‹ [page number] / total pages › » (type a page number to jump). Pages with no search conditions and no buttons (such as To-dos) do not show the search bar and leave no empty strip. Row actions in every table use icon buttons, right-aligned, in a fixed order, with empty slots kept aligned; see "Row action buttons" in this section.
+- **Settings are kept:** what is set on a page (sub-page, tab, filters, period, search words, drop-downs, way of reading) stays when the page is left and is back on return; it is kept per account in this computer's browser. The page number is not kept. A jump to a record (from a to-do, a notification and so on) opens as the link says without the saved filters, so the record is not filtered out; if nothing is changed there, the saved settings stay as they were.
 - **E** Bottom status bar, 28px: system status, database, operation result, current user, time.
 - **F** Right drawer: used for add, edit and view. 560px wide, 860px for complex forms; form sections use tabs.
 
@@ -1671,7 +1645,7 @@ When you click "View" or "Handle" from a notification, the bell, a to-do or the 
 | **After opening** | ① Switch to the matching sub-page; ② if a filter hides the item, clear the filter automatically; with pagination, go to the page the item is on; on tree pages, expand its parents and set the time filter to "All"; on split-view pages, select it directly; ③ scroll it to the middle of the screen; ④ highlight it in yellow and flash 3 times |
 | **Location bar** | The top of the page shows "Located: ... (the row highlighted in yellow)"; clicking "Clear highlight" or leaving the page returns to normal |
 | **When not found** | If the record has already been handled or deleted, the page opens as usual and the bottom status bar says "The item you wanted to view is no longer here (it may have been handled or deleted)" |
-| **Examples** | Wang Xiao changes his phone number → Staff records · Pending review · Wang Xiao's row; device license expires → Device records · that device; hard disk change → Usage & monitoring · Anomaly records · that entry; results pending review → Results review · that entry; issued instruction → Issued items · that item selected; submitted note → Notebook · Received notes · that note selected; plan due → Plans & Results · expanded down to that plan |
+| **Examples** | Wang Xiao changes his phone number → Staff records · Pending review · Wang Xiao's row; device license expires → Device records · that device; hard disk change → Usage & monitoring · Anomaly records · that entry; results pending review → Results review · that entry; item sent down or reported → Work items · Received · that item selected; completed or commented → Work items · Written by me · that item selected; plan due → Plans & Results · expanded down to that plan |
 | **Not intrusive** | The flashing only happens right after a jump; on computers set to "reduce motion" the item is highlighted without flashing |
 
 ### Workbench (by role)
@@ -1680,8 +1654,8 @@ The Workbench is only for the unit head, department heads and the super admin; m
 
 | Role | 4 indicators at the top (click to open the matching page) | Left main area | Right side |
 |---|---|---|---|
-| **Unit head** | Awaiting my review (results submitted by department heads) · Average plan completion, whole unit · Tasks behind schedule · Results recorded today (number of people) | **Departments overview**: for each department, its head, headcount, average plan completion, tasks behind schedule, results recorded today, pending review<br>**Unit key plans**: long-term plans of the unit and of each department, and the unit's annual plans, with time progress and status | To-dos · Latest notifications · Device overview (if also device administrator) |
-| **Department head** | Awaiting my review (results submitted by members) · Average plan completion, own department · Tasks behind schedule · Results recorded today (own department) | **Department members**: for each person, today's plans, today's results, completed this week, awaiting my review<br>**Department plans**: the department's long-term and annual plans, with those behind schedule listed first | To-dos · Latest notifications |
+| **Unit head** | Awaiting my review (results submitted by department heads) · Average plan completion, whole unit · Tasks behind schedule · Results recorded today (number of people) | **Departments overview**: for each department, its head, headcount, average plan completion, tasks behind schedule, results recorded today, pending review<br>**Unit key plans**: long-term plans of the unit and of each department, and the unit's annual plans, with time progress and status | To-dos & notices (to do on top, new notices below) · Device overview (if also device administrator) |
+| **Department head** | Awaiting my review (results submitted by members) · Average plan completion, own department · Tasks behind schedule · Results recorded today (own department) | **Department members**: for each person, today's plans, today's results, completed this week, awaiting my review<br>**Department plans**: the department's long-term and annual plans, with those behind schedule listed first | To-dos & notices (to do on top, new notices below) |
 | **Super admin** | Same as unit head | Same as unit head | Plus **System status**: latest backup, online users, scheduled tasks, missing translations |
 | Member | No Workbench; goes to "My tasks" after login (section 09) |   |   |
 
@@ -1699,18 +1673,18 @@ All pages in the left menu, shown by role.
 |---|---|---|---|---|
 | — | Login page | Everyone | Log in, switch language | 06 |
 | — | Workbench | Unit head, department heads | Shown by role: the unit head sees the departments overview and unit key plans; department heads see their department's members and plans; the super admin also gets system status. Members go straight to "My tasks" after login | 17 |
-| **My affairs** new<br>replaces the former "Message center", placed below Workbench | **To-dos** | Everyone | "Pending": everything I need to handle: results to record, items to review, issued instructions, notes to read, etc.; items leave automatically once handled. "Handled": items I have handled and their outcomes, newest first | [13](#remind) |
-| ″ | **Issued items** new: Received · Issued by me (heads) | Everyone receives; heads issue | Issue notices, documents and instructions with deadlines; complete and reply; send reminders, withdraw; automatic follow-up | [10.9](#report) · [13](#remind) |
-| ″ | **Notebook** new: My notes · Received notes (heads) | Everyone | Write your own notes, visible only to yourself by default; submit to your superior, who writes comments and marks them as read | [10.7](#report) |
-| ″ | **My notifications** | Everyone | Full list of all messages in the bell (issued from above, reported from below, system reminders); mark as read, jump to handle | [13](#remind) |
+| **My affairs** new<br>replaces the former "Message center", placed below Workbench | **To-dos & notices** (v0.53, to-dos and notifications merged) | Everyone | "To do": what I need to handle, with the nudges and reminders under each row; items leave once handled. "Notices": messages telling me a result. "Handled": items I have handled and their outcomes | [13](#remind) |
+| ″ | **Work items**: Written by me · Received (v0.52, the notebook and issued items merged) | Everyone writes, reports up and receives; heads send down and forward | Written for yourself first; report up (comment) or send down (read only / complete and reply); results, nudge, withdraw, forward to staff; automatic follow-up | [10.7](#report) · [13](#remind) |
+| ″ | **Report a fault** (v0.56) | Everyone | Report a device fault (a device you use or of your department, a description, photos) and follow your own reports and their outcome. The full view for device staff stays in "Devices → Faults & repairs" | 07.5 |
 | Organization & Staff | Departments | Unit head, super admin | Department tree (departments can have groups), ordering, member transfers | 07.1 |
 | ″ | Staff records | Department heads and above; members see their own | Record form, masked ID number, data review, import; department heads add staff to their department and move subordinates out of it | 07.2 |
 | ″ | Family records | Unit head, super admin | Highly sensitive; viewing is logged | 07.2 |
+| ″ | **Leave management** (v0.54, moved from Review & statistics) | Department heads, unit head (those with "Results review") | Approve or reject the leave applications of their people; record leave for them directly | [09](#agg) |
 | Plans & Results | **My tasks** | Everyone | Tasks assigned to me and my sub-plans; + sub-plan, record results | [09](#agg) |
 | ″ | **Plans & Results** | Department heads and above | Tree of plans from long-term down to day; filter this week, this month, this year; create main plans, add sub-plans, fill in completion percentage and results | [09](#agg) |
-| ″ | Results review | Department heads, unit head | Edit and approve, return, batch approve | [09](#agg) |
+| ″ | Review & statistics: Review · Statistics | Department heads, unit head | Edit and approve, return, batch approve; plan execution and daily-to-annual report statistics of the people under them | [09](#agg) |
 | ″ | Reports | Everyone (scope by role) | Two sub-pages: **Report list** (preview, edit, delete, create manually, upload and delete report documents) · **Generate by conditions** (any period × task × person; lists sub-task results item by item; print, download) | [10](#report) |
-| Devices | Device records | Device administrators, unit head, super admin; everyone can submit repair requests from the Workbench | Register, components, licenses, repair requests | 07.5 |
+| Devices | Device records | Device administrators, unit head, super admin; everyone reports faults in "My affairs → Report a fault" | Register, components, licenses, repair requests | 07.5 |
 | ″ | **Usage & monitoring**: Usage records · Anomaly records · Collector clients · Collection scope | ″ | One page with four sub-pages: query usage records, confirm hardware changes, manage collector clients and collection scope | 14 |
 | ″ | **Faults & repairs**: Fault registration · Repair records | ″ | One page with two sub-pages: register faults, assign for repair, complete repairs | 07.5 |
 | Statistics | People statistics · Department statistics · Custom statistics | Unit head, department heads | Charts, export, print | 15 |
@@ -1720,7 +1694,9 @@ All pages in the left menu, shown by role.
 | User menu | Profile · Reminder preferences · Change password | Everyone | View your own record; personal reminder preferences such as quiet hours; change password | 06 |
 
 > [!NOTE]
-> **Left menu rules:** personal items that need immediate attention sit in "My affairs" at the very top (To-dos · Issued items · Notebook · My notifications); each item shows its pending count as a red number on the right, and the collapsed group shows the total. Business pages are grouped by module below it. Members see only 4 groups: My affairs, Organization & Staff, Plans & Results, Files. 
+> **Left menu rules:** personal items that need immediate attention sit in "My affairs" at the very top (To-dos & notices · Work items · Report a fault · My leave); each item shows its pending count (To-dos & notices = to do + unread notices) as a red number on the right, and the collapsed group shows the total. Business pages are grouped by module below it. Members see only 4 groups: My affairs, Organization & Staff, Plans & Results, Files. 
+ **Collapse and expand:** an arrow button sits at the bottom of the menu: a double arrow pointing left while the menu is wide (click to collapse), pointing right while it is collapsed (click to expand). Hovering shows "Collapse menu" or "Expand menu"; the choice is remembered.
+
  **When the menu is collapsed:** only icons are shown; the icon of the current group is highlighted, and icons with pending items show a red number at the top right. Clicking a group's icon opens that group's last-used page directly (the group's first page the first time), the menu stays collapsed, and the group's page list pops out to the right of the icon so you can switch directly. On phones and other narrow screens the menu is a drawer and is not affected.
 
 > [!NOTE]
@@ -1900,13 +1876,13 @@ Adds the Plan module. 45 automated tests in total (5 new plan tests), all passin
 
 | Feature | Implementation |
 |---|---|
-| **Plan tree** | Long-term · Annual · Quarter · Month · Week · Day (determined automatically from the dates; plans of the same level can be nested), stored in plans (parent_id) and in the closure table plan_paths. Each plan has a period code (2026, 2026-Q4, 2026-11, 2026-W47, 2026-11-20), share of the parent, priority, goal and work content. Deleting a plan also deletes its sub-plans (soft delete; the log keeps the name of every deleted plan) |
+| **Plan tree** | Long-term · Annual · Quarter · Month · Week · Day (determined automatically from the dates; plans of the same level can be nested), stored in plans (parent_id) and in the closure table plan_paths. Each plan has a period code (2026, 2026-Q4, 2026-11, 2026-W47, 2026-11-20), priority, goal and work content. Deleting a plan also deletes its sub-plans (soft delete; the log keeps the name of every deleted plan) |
 | **Who can create what** | Heads with the "Plan · Assign tasks" permission: create Long-term / Annual top-level plans (the unit head can choose "Unit plan" or a department; for a department head it defaults to their own department), add Annual to Day plans under plans within their scope, and select several assignees (only active staff within their scope). A department head can break down their department's plans under a unit plan, but cannot edit the unit plan itself. Members: can only add sub-plans of Quarter level and below under tasks assigned to them (the assignee is automatically themselves), can edit and delete the sub-plans they created, and cannot edit tasks assigned by heads |
 | **What one can see** | Whole unit: all plans; department: plans of their own department (including teams) and unit plans; own: plans assigned to them and plans they created, with parent plans shown in grey as context. Opening a plan one cannot see returns 404 and writes an unauthorized-access log entry |
 | **My tasks** | Everyone. Lists the tasks assigned to me and the sub-plans I created under them, filtered by This week / This month / This year / All, and searchable. Heads can also use "+ New plan" on this page (with themselves checked as assignee by default) |
 | **Plans & Results** | People with the "Assign tasks" permission. The whole tree, filterable by time, department and person, and searchable; the parents of matching plans are shown in grey. Each row: View · Add sub-plan · Edit · Delete, shown according to permissions |
-| **Time display** | Generated automatically from the dates (a whole year, quarter, month or week shows its name, otherwise the dates are shown). A shorthand can be clicked (2025–2030, 2026, First half, Q4, November, Week 47); it is saved as a code and changes with the language. A custom text can also be typed (up to 20 characters). A span of whole months is shown as "Jan–May". When creating a plan, the dates default to one level below the parent, can be picked quickly, and are limited to the parent plan's range |
-| **Hints** | After saving, a hint is shown when the time is outside the parent plan's range, or when the shares of the sub-plans under the same parent do not add up to 100%. Neither one prevents saving |
+| **Time display** | Generated automatically from the dates (a whole year, quarter, month or week shows its name, otherwise the dates are shown). The form has one input box showing the generated text, which can be overwritten (up to 20 characters) or cleared to go back to automatic; short forms saved earlier (First half and so on) are stored as codes and change with the language. A span of whole months is shown as "Jan–May". When creating a plan, the dates default to one level below the parent, a length can be picked in the "Dates" drop-down, and they are limited to the parent plan's range |
+| **Hints** | After saving, a hint is shown when the time is outside the parent plan's range. It does not prevent saving |
 | **Permissions** | New permission group "Plan": View, Add, Edit, Delete, Assign tasks, Export. On upgrade, the existing built-in roles get the matching permissions automatically (assigned only when these permissions first appear; later adjustments in "Roles & permissions" are not overwritten) |
 
 #### Changes from the design
@@ -1926,7 +1902,7 @@ Adds two modules, Performance and Report. 52 automated tests in total (7 new: 4 
 | **Review relationship** | Fixed: the reviewer has the "Results · Review" permission, their data scope covers the submitter, and they are not the submitter. Members' results are reviewed by the department head (and the unit head); department heads' results by the unit head; the unit head's results take effect directly when submitted |
 | **Results review page** | Two tabs, Pending and Reviewed, filterable by person and searchable. Each row: View · Approve · Edit and approve · Return. Several entries can be checked for batch approve or batch return (returning requires a reason, shared by all of them). Edit and approve can change the completion percentage and the results text, give an optional score and write a review comment; the submitted original is kept in the history. Approved results can also be returned, after which the person can edit them and submit again. Every save, submit, withdraw, approve, edit and return is kept in the history and written to the operation log and the audit log (edits record the content before and after) |
 | **Updating after approval** | The person can keep updating approved results. Until the new content is approved, completion percentages and reports still use the last approved content (the database stores the "approved version" separately) |
-| **Completion percentage** | Uses approved results only. Plan completion = average of the assignees' completion percentages. When a person has no approved results on the plan, their value is calculated from the sub-plans weighted by share (when the sub-plan shares do not add up to 100%, it is scaled by the actual total), and it is 0 when there are none. "My tasks" and "Plans & Results" gain the columns "Completion" and "My results / Results"; plan details gain a "Results" tab that lists results by person |
+| **Completion percentage** | Uses approved results only. Plan completion = average of the assignees' completion percentages. When a person has no approved results on the plan, their value is the average completion of the sub-plans (every sub-plan counts the same), and it is 0 when there are none. "My tasks" and "Plans & Results" gain the columns "Completion" and "My results / Results"; plan details gain a "Results" tab that lists results by person |
 | **Deleting plans** | When a member deletes their own sub-plan and there are submitted or approved results under it, the deletion is refused with a prompt to withdraw them first (approved ones must be returned by a head). Unsubmitted drafts and their attachments are deleted together with the plan, and the attachments go to the recycle bin. When a head deletes a plan, the confirmation lists how many results entries will be removed with it |
 | **Reports** | Two sub-pages: Report list (default) · Generate by criteria. Criteria: period (This week / This month / This quarter / This year / Any), tasks (all or selected), people (all or selected, with one click to select a whole department; members are fixed to themselves; department heads can only select their own department). Listing rules follow 10.2: one section per task with its own-level results, then each sub-task within the period in turn; when a sub-task has no results of its own, each branch is searched downward and the results found are listed by time; only approved results are used; when a task and its parent are both selected, it is listed only once. A data snapshot is saved at generation, so later data changes do not affect reports already generated |
 | **Report list** | Shows only reports created by oneself. Filters: All / This week / This month / This year / Custom period (a report is shown only if its period falls entirely within the range), plus name search. Preview, upload document, edit, delete. For a generated report only the title, opening note and supplementary note can be changed; for a manual report the name, period and body can be changed. Each save creates a version, and versions can be switched to view. Printing uses the browser's print function (A4 page); downloads are Word (.docx, or .doc when the zip extension is unavailable) and Excel details; every print and download is recorded. When a report is deleted, its report document goes to the recycle bin |
@@ -2017,7 +1993,7 @@ Two new modules, Stats and Custom, and a custom field engine were added (version
 | **Statistics** | A new "Statistics" menu (unit head, department head; permissions Statistics · View / Export): **People statistics** (staff on duty, male and female, average age, joined this year; by department, gender, age band, highest education, year joined, and custom fields usable in statistics); **Department statistics** (for each department: head, headcount, plans in progress, average plan completion, behind schedule, results submitted this month, devices, awaiting repair; "behind schedule" = completion percentage more than 20 percentage points below the time elapsed); **Custom statistics** (pages designed by the super admin). All are calculated within the viewer's data scope; they can be printed and exported to Excel |
 | **Statistics page design** | The page title is filled in for each language. Each statistics item chooses: subject (staff / devices / plans), grouping (department, gender, age band, category, level, year, custom fields usable in statistics, etc.), value (count, average age, price total / average, average completion, total / average of a custom number field), chart (bar chart, donut chart, line chart, table, single number), and whether to count only items in use / staff on duty. The system fetches data according to the definition and automatically applies the viewer's permission scope; no SQL can be written; a preview is available while editing. When a custom field is disabled or deleted, the related statistics items show "No longer valid" |
 | **Charts** | Drawn in-house, with no chart library: bar chart (single color, value written at the end of the bar), donut chart (at most 8 segments, the rest merged into "Other", legend with values and shares), line chart (2px line, 8px points, crosshair on hover), single number. Every chart can be switched to a table, and hovering shows the values. Colors use a categorical palette checked for color vision deficiency (separate sets for light and dark) |
-| **System theme** | Primary color (6 presets, each with colors for dark mode), left menu dark / light, top bar white / primary color, default light / dark / follow the computer, logo (when none is uploaded, the first character of the unit name is shown). Each person can also switch light / dark at the top right (saved in personal preferences) |
+| **System theme** | Primary color (6 presets, each with colors for dark mode), left menu dark / light, top bar white / primary color, default light / dark (no "follow the computer" since v0.55; light by default), logo (when none is uploaded, the first character of the unit name is shown). Each person can also switch between light and dark with the button at the top right (a sun in light mode, a moon in dark mode; one click switches, no menu; saved in personal preferences) |
 | **Banner management** | Up to 5 images on the left of the login page, which can be enabled / disabled and ordered; each can have one line of text (filled in separately for each language; the default text is shown when left empty). When several are enabled, one is shown at random. Before login, only the configured logo and images can be accessed |
 | **Fixed along the way** | Searching the staff list by a Chinese keyword raised an error (the staff number column uses the ASCII character set, and comparing it with Chinese failed). All keyword searches now compare as utf8mb4 |
 
@@ -2060,7 +2036,7 @@ A new Files module was added, and the System module gained three pages: Menus, L
 | Feature | Implementation |
 |---|---|
 | **Files** | Above "System" in the left menu, available to everyone. Statistics at the top (server space used is shown only to the unit head and the super admin); sub-pages: All files · Uploaded by me · Duplicate files · Recycle bin. On the left is a folder tree following the platform's structure (system-generated folder names are shown in the current language); on the right are the subfolders and files of the current folder; file names or folders can be searched. The super admin also sees the full path on the server. Images are previewed in the page; PDFs open in a new tab. There is no upload button |
-| **Who can see what** | The uploader's own files, plus files on records the person can see under each module's existing rules (the same checks as downloading from the business pages: staff records by data scope, results by plan and review relationship, reports only by their creator, issued items only by the sender and recipients, devices by device scope); the super admin sees everything. Permission checks while building the list do not write unauthorized-access logs; directly downloading a file the person cannot see is still logged |
+| **Who can see what** | The uploader's own files, plus files on records the person can see under each module's existing rules (the same checks as downloading from the business pages: staff records by data scope, results by plan and review relationship, reports only by their creator, work items only by the writer and recipients, devices by device scope); the super admin sees everything. Permission checks while building the list do not write unauthorized-access logs; directly downloading a file the person cannot see is still logged |
 | **Deletion and recycle bin** | Only files you uploaded can be deleted (the super admin can delete any file); files attached to submitted or approved results cannot be deleted. A deleted file is removed from every record that uses it and goes to the recycle bin, with a note of which records it was attached to. The recycle bin shows where it was, when it was deleted and how many days remain; within 30 days the uploader can restore it to the original records (not possible if the record has been deleted); after 30 days `php omps cleanup` deletes it permanently. Deletions on business pages (reports, draft results, logo, document templates, etc.) go through the same path and can all be restored from the recycle bin |
 | **Duplicate files** | Lists multiple files with the same content (SHA-256) and the space that can be saved. The earliest copy is kept; for your own copies (the super admin can handle any copy) you can choose "Refer to the kept copy": places that used it now refer to the kept copy and the duplicate itself is deleted. Other people's copies whose location you cannot see are shown only as "Someone else's copy" |
 | **Folders follow plans** | When a plan is renamed, its attachment folder under "Plans & Results" is renamed with it, file paths are updated, and a log entry is written; when a folder with the new name already exists, or in similar cases, nothing is renamed and only a warning is logged (the database is authoritative) |
@@ -2075,7 +2051,7 @@ A new Files module was added, and the System module gained three pages: Menus, L
 #### Changes from the design
 
 - A backup is not "one zip containing everything": XAMPP 7.2.3 has 32-bit PHP, which miscalculates file sizes over 2 GB, and with many attachments a single zip would exceed that. It was changed to a database zip plus a folder with the same name, with unchanged files shared through hard links; the page downloads the database part, and moving to another server means copying the zip and the folder.
-- What Files shows follows each module's existing rules (consistent with the download checks); no separate set of rules was created. So documents of Reports can be seen only by their creator, and attachments of issued items only by the sender and recipients; the super admin sees everything, for clean-up and restore.
+- What Files shows follows each module's existing rules (consistent with the download checks); no separate set of rules was created. So documents of Reports can be seen only by their creator, and attachments of work items only by the writer and recipients; the super admin sees everything, for clean-up and restore.
 - Menus can only rename, reorder and show / hide; menus cannot be moved to another group, and menus pointing to external URLs cannot be added.
 - Languages filters by module, without further breakdown by type such as "menu, button, message"; Translations handles one language at a time.
 - Only renaming a plan renames its attachment folder; when a person moves to another department or a device is renamed, the folder stays the same (database records are still correct, and Files shows the actual folders).
@@ -2091,7 +2067,7 @@ A check against the design found that the "Workbench (shown by role)" in section
 | **Unit head** | 4 indicators: Awaiting my review · Average plan completion for the unit · Tasks behind schedule · Results recorded today (people / staff on duty). On the left, "Departments overview" (head, headcount, average plan completion, behind schedule, results recorded today, awaiting my review) and "Key unit plans" (the long-term plans of each department and of the unit, and the unit's annual plans; the vertical line on the completion progress bar is the time progress; status is Behind schedule / On track / Not started / Overdue / Completed). On the right, To-dos, latest notifications, and a device overview (with device permissions) |
 | **Department head** | The same 4 indicators, counting only the department. On the left, "Department members" (each person's plans for today, today's results: recorded / draft / not recorded, completed this week, awaiting my review) and "Department plans" (the department's long-term and annual plans, with those behind schedule first). On the right, To-dos and latest notifications |
 | **Super admin** | Same as the unit head, plus "System status": latest backup (marked red when there has been no successful backup for more than 2 days), online users (within 15 minutes), scheduled tasks (whether the Windows scheduled task is running, last run time), missing translations (count and the latest few; click to open Languages) |
-| **Member** | No Workbench: "Workbench" is not shown in the menu, and opening the home page goes straight to "My tasks". The "Report a fault" button that was on the Workbench moved to the "My tasks" toolbar |
+| **Member** | No Workbench: "Workbench" is not shown in the menu, and opening the home page goes straight to "My tasks". Faults are reported in "My affairs → Report a fault" (since v0.56; before that on the "My tasks" toolbar) |
 | **Behind-schedule rule** | One rule for the whole system (plan module PlanService::lagging): the completion percentage is 10 or more percentage points below the time progress. Week and day plans are not judged (they are tracked through daily results), nor are completed or cancelled plans. Department statistics in Statistics now use this rule too (previously 20 percentage points) |
 | **Missing translations** | Entries used on a page that have no translation (shown as ⟦key⟧) are recorded in missing_translations (language, key, count, first and latest occurrence), and the super admin is notified the first time one appears. They can be seen in System status and under "Languages → Language list"; once the translation is added, the records can be cleared |
 
@@ -2105,6 +2081,17 @@ A check against the design found that the "Workbench (shown by role)" in section
 
 Each design change made during development, listed by version from newest to oldest.
 
+- **v0.57 update (reports):** In "Generate by criteria", "Generate report" now only shows the report as a preview on the right instead of storing it in the report list; a "Save" button above the preview puts it into the list. The three explanation paragraphs on the right are gone and the preview takes their place; on opening, a report for the default conditions is shown at once.
+- **v0.57 update (results edited by a superior):** In the results list of "Plans & results" a superior can edit the submitted, approved or returned results of the people in their scope; the state stays, the person is told, and the result history and system log keep before and after (section 08, "Edited by a superior").
+- **v0.57 update (plan details):** The plan side panel is laid out again: the title bar holds the plan name, its time label and (level, kind), such as "2026-2030 plan 2026–2030 (Long-term, Period plan)"; the first line of "Plan details" is the completion bar and percentage with the state (such as "In progress") on its right; below it one fact per line: code, priority, dates, belongs to (long-term and annual plans), parent plans, assignees, created by, goal, work content; "Time" is now "Dates" (also the sub-plan table column); the "decided from the dates / chosen by hand" and "shown in lists as …" notes are gone.
+- **v0.57 update (write results):** In the "Write results" dialog the state tag (submitted, approved, returned, withdrawn) and its time sit right of the plan name in the title bar; the state explanations (such as "You can keep updating: changes need to be submitted again…"), "takes effect directly" and the filling hints for the percentage and results are gone, only the reviewer's comment / return reason stays; the completion percentage is a progress bar with a number box on its right kept in step, followed by "Use the reference".
+- **v0.57 update:** The new / edit plan dialog is laid out again: the first row holds "Plan name" (half the width), then the "Kind" drop-down and "Priority" (a quarter each); "Dates" shows the level beside it (such as "(Long-term)") and then a length drop-down (5 years, one year, one quarter, one month, one week, one day, custom; sub-plans also have "Same as parent") that fills in the start and end dates, replacing "Quick time selection" and the separate "Level" row; "Time display" sits on the same row as the start and end dates and is now one input box showing the generated text (such as "2026–2030") that can be overwritten; the form's hint texts are gone.
+- **v0.56 update:** "My tasks" loses its "Report a fault" button; faults are reported in the new menu item "**My affairs → Report a fault**": everyone has it, it lists your own reports and their outcome and has the "Report a fault" button (device staff also see only their own reports there; the full view stays in "Devices → Faults & repairs"); the fixed and cancelled messages open this page. Reporters no longer see the repair cost total. Several hint texts are gone: those of the three sub-pages of "To-dos & notices", the hints on "My tasks" (the leaders' in v0.56, the members' in v0.57), the note under the "Reports" list (v0.57), the note on "Leave management" (v0.57), and the grouping hint when reading plans by time / project / person.
+- **v0.55 update:** The light / dark button at the top no longer opens a menu: it shows a sun in light mode and a moon in dark mode, and one click switches between the two; "follow the computer" is gone (personal choice and unit default are light or dark only; settings that followed the computer count as light). The "System" icon in the side menu is now a gear. The batch import sub-page of Staff records no longer repeats the heading "Batch import staff" ([phase 7 completion status](#phase7done)).
+- **v0.54 update:** "Leave management" moves from a sub-page of "Plans & Results → Review & statistics" to "**Organization & Staff → Leave management**" (after Staff records and Family records); who sees it and how approval works are unchanged, and "Review & statistics" keeps two sub-pages, Review and Statistics. The old address and the links in to-dos and messages open the new page. Also: the sub-page bar of "To-dos & notices" now has the full-row style of "Review & statistics"; the "New" button of "Work items" sits on the "Written by me · Received" row; an item with neither title nor text cannot be sent, reported or given attachments.
+- **v0.53 update:** "To-dos" and "My notifications" are merged into "**To-dos & notices**" (To do · Notices · Handled). Messages that belong to a to-do (sent down, reported, nudges, due and overdue reminders...) are written under its row instead of counting as unread, and are read once it is handled; "Notices" holds only messages telling a result; the menu, the bell and the browser title show one number (to do + unread notices); the bell lists the to-dos first, then new notices; "Reminder settings" at the right end of the sub-page bar; the workbench "To-dos" and "Notifications" cards are one card ([section 13](#remind) 13.1).
+- **v0.52 update:** "Notebook" and "Issued items" are merged into "**Work items**" (Written by me · Received). An item is written for yourself first (attachments, related plan allowed) and then reported to the superior or sent down to staff with one button; reported and sent-down items share one results table; the superior's opening counts as read and they may comment; a read-only item sent down is finished by opening it; new "Forward to my staff", and the original sender sees how far the forward got; withdrawing returns the item to "Only me" if nobody has opened it, otherwise it stays as a record; the "notice / document / instruction" tags are gone. Existing notes, comments and issued items were migrated, and old message links still open them ([section 10](#report) 10.7).
+- **v0.51 update:** The sub-plan share ("% of parent") is gone. The sub-plans of one parent count the same, 1/n each, and adding or removing one re-divides at once; a parent's completion = the average of its sub-plans, so two of four finished is 50% ([section 08](#08-plan-levels-and-completion)). Also: the "Collapse menu" text at the bottom of the side menu is now an arrow icon (pointing left while wide, right while collapsed); the settings of every page are kept when it is left instead of going back to the defaults ([section 17](#ui)).
 - **v0.50 update:** Plans can be read by **structure, time, project, person** or a **custom** order (on "Plans & Results" and "My tasks"): however a plan was split, by project first or by year first, the system regroups by project path and period, and the plans do not change. Plans gain a "Kind": project or period plan, decided from the dates, or chosen by hand when a plan is created or edited. Each person's choice is remembered ([9.4.1](#plan-views)).
 - **v0.49 update:** Besides the weekdays, workdays now take **holidays and make-up workdays** (Settings) into account, and **leave** is handled: people apply in My affairs → My leave and the leader who reviews their results approves it in Review & statistics → Leave (or records it directly). No daily report is expected on holidays and days of leave, and reminders skip them; when a whole period is leave, its weekly to annual report is not expected either ([9.5.1](#perf-stats), [13.3](#remind)). A jump from a to-do or a notification to a list page always shows the "Showing" bar and flashes the row; the details open only when the record is not in the current list.
 - **v0.48 update:** The "Results review" menu item is renamed "Review & statistics" and gets a "Statistics" sub-page: per person, how assigned plans were executed and how many daily, weekly, monthly, quarterly and annual reports were due, submitted and missing, with percentages; every figure opens its list; filters for period, department and person; Excel export ([9.5.1](#perf-stats)).

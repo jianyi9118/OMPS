@@ -3,7 +3,7 @@
   "use strict";
   var O = window.OMPS, t = O.t;
   var view = document.getElementById("view");
-  var rq = { page: 1 };
+  var rq = O.keep("profile-requests", { page: 1 });
 
   function statusPill(s) {
     return O.pill(t("review.status." + s), { pending: "warn", approved: "ok", returned: "bad", withdrawn: "" }[s]);

@@ -6,7 +6,7 @@
   var view = document.getElementById("view");
   var mode = view.getAttribute("data-page") === "tree" ? "tree" : "mine";
   var PER0 = mode === "tree" ? "year" : "month";
-  var state = { per: PER0, dept_id: "", person_id: "", kw: "" };
+  var state = O.keep("plans-" + mode, { per: PER0, dept_id: "", person_id: "", kw: "" });
   var closed = {};   // tree: plan id → folded
   var folded = {};   // grouped views: group key → folded
   var META = null;
@@ -47,7 +47,6 @@
     html += '<button type="button" class="ib" data-fold="open" title="' + O.esc(t("plan.view.open_all")) + '" aria-label="' + O.esc(t("plan.view.open_all")) + '">' + O.icon("down") + "</button>" +
       '<button type="button" class="ib" data-fold="close" title="' + O.esc(t("plan.view.close_all")) + '" aria-label="' + O.esc(t("plan.view.close_all")) + '">' + O.icon("up") + "</button>";
     if (META.canAddTop) html += '<button type="button" class="btn pri" id="pl_add">' + O.icon("plus", 14) + " " + O.esc(t(mode === "tree" ? "plan.add_main" : "plan.add_new")) + "</button>";
-    if (mode === "mine" && O.device) html += '<button type="button" class="btn" data-a="reportFault" title="' + O.esc(t("device.report.hint")) + '">' + O.icon("wrench", 14) + " " + O.esc(t("device.report.title")) + "</button>";
     document.getElementById("pl_bar").innerHTML = html;
   }
 
@@ -207,7 +206,7 @@
   function legend(card) {
     card.insertAdjacentHTML("beforeend", O.legend([["write", t("perf.write")], ["eye", t("perf.view")], ["plus", t("plan.add_child")], ["edit", t("common.edit")], ["trash", t("common.delete")]]) +
       (mode === "tree" && pv.by === "tree" ? '<div class="card-b muted" style="font-size:12.5px;padding-top:0">' + O.esc(t("plan.tree_hint")) + "</div>" : "") +
-      (pv.by !== "tree" ? '<div class="card-b muted" style="font-size:12.5px;padding-top:0">' + O.esc(t("plan.view.hint")) + "</div>" : ""));
+      "");
   }
 
   function render() {
@@ -318,8 +317,7 @@
     var roots = rows.filter(function (r) { return r.depth === 0; }).length;
     var todayDays = rows.filter(function (r) { return r.due_today; }).length;
     box.innerHTML = '<div style="font-size:16px">' + O.esc(t("plan.sum_tasks")) + ' <b class="num">' + roots + "</b></div>" +
-      '<div style="font-size:16px">' + O.esc(t("plan.sum_today")) + ' <b class="num">' + todayDays + "</b></div>" +
-      '<span class="muted" style="flex:1;min-width:220px">' + O.esc(t(META.manager ? "plan.mine_hint_leader" : "plan.mine_hint")) + "</span>";
+      '<div style="font-size:16px">' + O.esc(t("plan.sum_today")) + ' <b class="num">' + todayDays + "</b></div>";
   }
 
   var jumpId = 0; // plan to flash after the list loads

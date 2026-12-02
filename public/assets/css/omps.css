@@ -65,7 +65,12 @@ a.lk:hover,.lk:hover{text-decoration:underline}
 .kids .mi{padding-left:42px;font-size:13px;color:var(--nav-text);opacity:.9}
 .mi.on{background:var(--nav-active);border-left-color:var(--primary);opacity:1;font-weight:500}
 .collapsed .mi{justify-content:center;padding:10px 0}
-.side .collapse{background:none;border:0;border-top:1px solid color-mix(in srgb,var(--nav-text) 14%,transparent);color:var(--nav-dim);padding:10px 16px;text-align:left;cursor:pointer}
+.side .collapse{background:none;border:0;border-top:1px solid color-mix(in srgb,var(--nav-text) 14%,transparent);color:var(--nav-dim);padding:10px 16px;text-align:left;cursor:pointer;display:flex;align-items:center}
+.side .collapse:hover{color:var(--nav-text);background:var(--nav-hover)}
+.side .collapse span{display:inline-flex}
+.side .collapse .nav-r,.collapsed .side .collapse .nav-l{display:none}
+.collapsed .side .collapse .nav-r{display:inline-flex}
+.collapsed .side .collapse{justify-content:center;padding:10px 0}
 .main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .top{height:54px;flex:none;background:var(--top-bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 16px}
 .top-primary .top,.top-primary .top .tbtn,.top-primary .top .crumb,.top-primary .top .crumb b{color:var(--on-primary)}
@@ -81,6 +86,11 @@ a.lk:hover,.lk:hover{text-decoration:underline}
 .subnav{flex:none;background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:flex-end;gap:2px;padding:0 16px;min-height:40px;overflow-x:auto}
 .subnav button{background:none;border:0;border-bottom:2px solid transparent;padding:9px 12px;cursor:pointer;color:var(--text-2);white-space:nowrap}
 .subnav button.on{color:var(--primary);border-bottom-color:var(--primary);font-weight:500}
+/* top bar light / dark button: the sun shows in light mode, the moon in dark mode */
+.thbtn .th-sun,.thbtn .th-moon{display:inline-flex}.thbtn .th-moon{display:none}
+:root[data-theme="dark"] .thbtn .th-sun{display:none}:root[data-theme="dark"] .thbtn .th-moon{display:inline-flex}
+/* a button at the right end of a sub-page bar (e.g. 新建 in 工作事项) */
+.subnav .sn-act{margin-left:auto;align-self:center;padding:4px 0 4px 8px}.subnav .sn-act .btn{padding:3px 10px;border:1px solid var(--primary)}
 .content{flex:1;overflow:auto;padding:14px 16px 24px}
 .page{display:grid;gap:12px;max-width:1500px}
 .status{flex:none;height:28px;background:var(--panel);border-top:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 16px;font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden}
@@ -248,6 +258,7 @@ a.lk:hover,.lk:hover{text-decoration:underline}
 .fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
 @media (max-width:600px){.fgrid{grid-template-columns:minmax(0,1fr)}}
 .fld{display:flex;flex-direction:column;gap:3px;min-width:0}
+.fld[hidden],.hint[hidden]{display:none}
 .fld.span2{grid-column:1/-1}
 .fld>label{font-size:12.5px;color:var(--text-2);display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .req{color:var(--bad);font-weight:400}
@@ -256,6 +267,21 @@ a.lk:hover,.lk:hover{text-decoration:underline}
 .fld .ro{min-height:28px;padding:4px 0;border-bottom:1px dashed var(--line-2);word-break:break-all;white-space:pre-wrap}
 .fld.err input,.fld.err select,.fld.err textarea{border-color:var(--bad);background:var(--bad-soft)}
 .fld .em{color:var(--bad);font-size:12px}
+/* plan details (side panel): progress + state on top, then one fact per line */
+.pd-top{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel-2);border:1px solid var(--line-2);border-radius:4px}
+.pd-k{color:var(--text-2);font-size:12.5px;min-width:72px}
+.pd-bar{flex:1;max-width:360px;height:8px;border-radius:4px;background:var(--line);overflow:hidden}.pd-bar i{display:block;height:100%;background:var(--ok)}
+.pd-list{display:grid;grid-template-columns:84px minmax(0,1fr);gap:9px 12px;margin:14px 0 0;padding:0 12px}
+.pd-list dt{color:var(--text-2);font-size:12.5px;line-height:20px}.pd-list dd{margin:0;line-height:20px;word-break:break-word}
+.pd-h{margin:18px 0 6px;padding-top:12px;border-top:1px solid var(--line-2)}
+/* 写业绩: state in the title bar; progress = slider + number box */
+.m-h .m-st{margin-left:10px;display:inline-flex;align-items:center;gap:6px;font-weight:400;font-size:12.5px}
+.pf-prog{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.pf-prog input[type=range]{flex:1 1 160px;min-width:160px;max-width:420px;accent-color:var(--primary);padding:0;border:0;background:none}
+/* plan form: 执行日期 (level) [length] on one line */
+.pl-when{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pl-when>label{font-size:12.5px;color:var(--text-2);display:flex;gap:4px;align-items:center}
+.fld .pl-when select{width:auto;min-width:120px}.pl-lv{font-weight:500}
+.fgrid.pl-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.pl-grid .pl-w2{grid-column:span 2}
+@media (max-width:600px){.fgrid.pl-grid{grid-template-columns:minmax(0,1fr)}.pl-grid .pl-w2{grid-column:auto}}
 .fld .hint{color:var(--muted);font-size:12px}
 .opts{display:flex;flex-wrap:wrap;gap:4px 14px;padding:3px 0}
 .opts label{display:flex;gap:4px;align-items:center;font-size:13px;color:var(--text)}
@@ -406,6 +432,8 @@ button.chip{cursor:pointer}
 .rsecs>div:last-child{border-bottom:0}
 .rtool{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line-2)}
 .rtool .sp{flex:1}
+.split.rg-split{grid-template-columns:320px minmax(0,1fr)}
+@media (max-width:900px){.split.rg-split{grid-template-columns:minmax(0,1fr)}}
 .paperwrap{background:var(--bg);padding:16px;overflow-x:auto}
 .paper{background:var(--panel);border:1px solid var(--line);box-shadow:0 2px 12px rgba(0,0,0,.08);max-width:860px;margin:0 auto;padding:30px 40px;display:grid;gap:12px;min-width:600px}
 .phead,.pfoot{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);border-bottom:1px solid var(--line-2);padding-bottom:6px}
@@ -520,6 +548,11 @@ a.btn.pri{color:var(--on-primary)}
 .dd.bellp{width:360px;max-width:calc(100vw - 16px);padding:0}
 .dd.bellp .dd-h{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;border-bottom:1px solid var(--line-2)}
 .dd.bellp .it{width:100%;justify-content:center;color:var(--primary)}
+.dd.bellp .nl{max-height:220px}.dd.bellp .nl .sub.bad{color:var(--bad)}
+/* 待办与通知: reminders under a to-do; the workbench card has two parts */
+.ibx-trail{margin-top:4px;font-size:12px;color:var(--text-2);background:var(--panel-2);border-radius:3px;padding:2px 8px;display:table}.ibx-trail svg{vertical-align:-2px}
+.ibx-hint{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:9px 14px;font-size:12.5px;color:var(--muted);border-top:1px solid var(--line-2)}
+.wb-sub{font-size:12px;color:var(--muted);font-weight:500;margin-top:4px}.wb-sub:first-child{margin-top:0}
 .ntoast{position:fixed;right:20px;bottom:44px;z-index:95;display:flex;gap:8px;align-items:flex-start;max-width:360px;text-align:left;background:var(--panel);color:var(--text);border:1px solid var(--line);border-left:4px solid var(--primary);border-radius:4px;box-shadow:var(--shadow);padding:10px 14px;cursor:pointer;font:inherit;opacity:0;transform:translateY(8px);transition:opacity .25s,transform .25s}
 .ntoast.show{opacity:1;transform:none}.ntoast svg{color:var(--primary);flex:none;margin-top:2px}
 .todo-k{display:inline-block;min-width:64px}
@@ -531,6 +564,9 @@ a.btn.pri{color:var(--on-primary)}
 .ispick label{display:inline-flex;gap:4px;align-items:center;font-size:13px}.ispick input{width:auto}
 .isrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.isrow .inp{width:auto}
 .rftbl td{vertical-align:top}
+/* 工作事项: only me / ↑ reported / ↓ sent down */
+.isdir{display:inline-block;font-size:11.5px;line-height:17px;border-radius:3px;padding:0 5px;background:var(--gray-soft);color:var(--text-2);white-space:nowrap;margin-right:4px}
+.isdir.up{background:var(--primary-soft);color:var(--primary)}.isdir.dn{background:var(--warn-soft);color:var(--warn)}
 .subnav .mbadge{font-style:normal;margin-left:6px;background:var(--bad);color:#fff;font-size:11px;line-height:16px;min-width:16px;padding:0 5px;border-radius:8px;display:inline-block;text-align:center}.subnav .mbadge[hidden]{display:none}
 /* phase 7: charts (validated categorical palette, own dark steps), statistics, customization */
 :root{--c1:#2a78d6;--c2:#eb6834;--c3:#1baf7a;--c4:#eda100;--c5:#e87ba4;--c6:#008300;--c7:#6250d6;--c8:#e34948}
