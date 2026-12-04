@@ -7,9 +7,11 @@ use Omps\Modules\Report\Services\ReportService;
 
 class ReportController extends Controller
 {
+    /** 综合报告 moved into 计划与业绩 → 工作报告 (v0.59): old links open the report list there (or the report). */
     public function page(Request $req)
     {
-        return $this->renderPage($req, 'Report::reports', 'menu.reports', array(), array('plan', 'reports'));
+        $id = $req->str('id');
+        return \Omps\Core\Response::redirect(url('/plans/write', ctype_digit($id) ? array('tab' => 'list', 'report' => $id) : array('tab' => 'list')));
     }
 
     public function meta(Request $req)

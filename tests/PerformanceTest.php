@@ -595,7 +595,7 @@ class PerformanceTest extends TestCase
         $this->status(403, $this->request('GET', '/performance/review'));
         $html = $this->request('GET', '/plans/mine')->body;
         $this->contains('perf.js', $html);
-        $this->contains('综合报告', $html, 'members have reports');
+        $this->contains('工作报告', $html, 'members have reports (工作报告: daily to annual reports and 综合报告)');
         $this->login($this->f['uLead']['username']);
         $html = $this->request('GET', '/performance/review')->body;
         $this->contains('review.js', $html);

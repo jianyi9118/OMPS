@@ -147,8 +147,8 @@ app/Modules/Device/
 | Organization | Departments, staff list, transfers, profile changes to review | `DeptService`, `StaffService` | `depts.js`, `staff.js` |
 | Personnel | Personnel record, own profile, family, import / export | `PersonnelService`, `ChangeRequests`, `FamilyService`, `ImportExport`, `Fields` | `person.js`, `profile.js`, `family.js` |
 | Plan | Plan tree, my tasks, time labels | `PlanService`, `PlanLabel` | `plans.js`, `plan.js`, `planview.js` (ways of reading) |
-| Performance | Writing results, review, completion roll-up, execution statistics | `PerformanceService`, `PerfStatsService`, `LeaveService` (leave) | `perf.js`, `review.js`, `perfstats.js`, `leaves.js` + `leavemgr.js` (Organization & Staff → Leave management), `leave.js` (my leave) |
-| Report | Comprehensive reports | `ReportService` | `reports.js` |
+| Performance | Writing results, write reports, review, completion roll-up, execution statistics | `PerformanceService`, `WorkReportService` (write reports: daily to annual, report history), `PerfStatsService`, `LeaveService` (leave) | `perf.js`, `workreport.js` (Plans & Results → Work reports: daily to annual, report list), `review.js`, `perfstats.js`, `leaves.js` + `leavemgr.js` (Organization & Staff → Leave management), `leave.js` (my leave) |
+| Report | Comprehensive reports (since v0.59 no menu item of their own: inside the "Work reports" page) | `ReportService` | `reports.js` (compile and edit, preview, print, download, hand-written reports; used by `workreport.js`) |
 | Affairs | To-dos & notices (to do · notices · handled, the bell), work items (write, report up, send down, forward), reminder rules and the scheduler | `TodoService`, `IssueService`, `NotificationService`, `RuleService`, `Scheduler`, `ReminderCalc` | `inbox.js`, `issues.js`, `rules.js` |
 | Device | Device records, usage and monitoring, faults and repairs, collector API | `DeviceService`, `DeviceImport`, `CollectorService`, `RepairService` | `devices.js`, `device.js` (shared), `monitor.js`, `repair.js` |
 | Custom | Custom fields, theme and logo, Word templates | `FieldService`, `ThemeService`, `DocTemplateService` | `custom.js` |

@@ -433,6 +433,24 @@ button.chip{cursor:pointer}
 .rtool{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line-2)}
 .rtool .sp{flex:1}
 .split.rg-split{grid-template-columns:320px minmax(0,1fr)}
+#rg_go{justify-content:center;padding:6px 12px}
+/* 写报告: one row per task (task · text · task %), other work, then the buttons */
+.subnav .wr-nav{display:flex;gap:6px;align-items:center;white-space:nowrap}
+#wr_body{min-width:0;display:grid;gap:12px}
+.wr-row{display:grid;grid-template-columns:minmax(0,240px) minmax(0,1fr) 104px;gap:14px;padding:12px 14px;border-top:1px solid var(--line-2);align-items:start}
+.wr-form>.wr-row:first-child{border-top:0}
+.wr-none{display:block;padding:18px 14px}
+.wr-task b{display:block;font-weight:600}.wr-task small{display:block;color:var(--muted);font-size:12px;line-height:1.5;margin-top:3px}
+.wr-row>*{min-width:0}.wr-text{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;justify-items:start}.wr-text textarea{width:100%;resize:vertical;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:3px;padding:6px 8px;font:inherit;line-height:1.6}
+.wr-text textarea:disabled{background:var(--panel-2)}.wr-text .em{color:var(--bad);font-size:12px}.wr-text .em:empty{display:none}
+.wr-st{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12.5px}
+.wr-row.wr-two{grid-template-columns:minmax(0,200px) minmax(0,1fr)}.wr-text .inp{width:100%}
+.rsec-t{line-height:1.8;padding-left:8px}
+.wr-pct{display:grid;gap:4px}.wr-pct label{font-size:12.5px;color:var(--text-2)}.wr-pct span{white-space:nowrap}
+.wr-pct input{width:64px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:3px;padding:4px 6px}
+.wr-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel-2)}.wr-foot .sp{flex:1}
+.wr-item{padding:12px 0;border-bottom:1px solid var(--line-2);display:grid;gap:5px}.wr-ih{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.wr-it{line-height:1.7}
+@media (max-width:700px){.wr-row,.wr-row.wr-two{grid-template-columns:minmax(0,1fr);gap:8px}#wr_tabs{flex-wrap:wrap;overflow-x:visible;padding:0 8px}#wr_tabs .sn-act{order:-1;width:100%;margin-left:0;padding:8px 4px 0}#wr_tabs>button{padding:9px 8px}}
 @media (max-width:900px){.split.rg-split{grid-template-columns:minmax(0,1fr)}}
 .paperwrap{background:var(--bg);padding:16px;overflow-x:auto}
 .paper{background:var(--panel);border:1px solid var(--line);box-shadow:0 2px 12px rgba(0,0,0,.08);max-width:860px;margin:0 auto;padding:30px 40px;display:grid;gap:12px;min-width:600px}

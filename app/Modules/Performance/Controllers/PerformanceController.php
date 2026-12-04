@@ -6,6 +6,7 @@ use Omps\Core\Request;
 use Omps\Modules\Performance\Services\LeaveService;
 use Omps\Modules\Performance\Services\PerfStatsService;
 use Omps\Modules\Performance\Services\PerformanceService;
+use Omps\Modules\Performance\Services\WorkReportService;
 
 class PerformanceController extends Controller
 {
@@ -17,6 +18,32 @@ class PerformanceController extends Controller
             return \Omps\Core\Response::redirect(url('/org/leaves', ctype_digit($id) ? array('id' => $id) : array()));
         }
         return $this->renderPage($req, 'Performance::review', 'menu.perf_review', array(), array('plan', 'perf', 'perfstats', 'review'));
+    }
+
+    /** 计划与业绩 → 工作报告: daily to annual reports, 综合报告 (reports.js) and the report list. */
+    public function writePage(Request $req)
+    {
+        return $this->renderPage($req, 'Performance::review', 'menu.plan_write', array(), array('plan', 'perf', 'reports', 'workreport'));
+    }
+
+    public function workForm(Request $req)
+    {
+        return WorkReportService::form($req, $req->str('cycle'), $req->str('date'));
+    }
+
+    public function workSave(Request $req)
+    {
+        return WorkReportService::save($req, $req->body);
+    }
+
+    public function workIndex(Request $req)
+    {
+        return WorkReportService::index($req, $req->query);
+    }
+
+    public function workShow(Request $req)
+    {
+        return WorkReportService::show($req, $req->int('person_id'), $req->str('cycle'), $req->str('date'));
     }
 
     /** 组织与人员管理 → 请假管理: approve the applications of my people, record leave for them. */

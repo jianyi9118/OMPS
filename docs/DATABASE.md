@@ -4,7 +4,7 @@
 
 面向：维护和二次开发 OMPS 的技术人员。
 
-> 本文的字段清单由实际数据库结构生成（截至建表脚本 `2026_12_07_000021`，共 66 张表、705 个字段），表和关键字段的用途为人工说明。修改表结构后请同步更新本文。
+> 本文的字段清单由实际数据库结构生成（截至建表脚本 `2026_12_08_000022`，共 67 张表、719 个字段），表和关键字段的用途为人工说明。修改表结构后请同步更新本文。
 
 ## 1. 概述
 
@@ -118,6 +118,7 @@ erDiagram
 | [`plan_assignments`](#plan-assignments) | 计划分配给哪些人（可多人）。 |
 | [`performance_reports`](#performance-reports) | 业绩：每个计划每个执行人一份。 |
 | [`performance_versions`](#performance-versions) | 业绩的每次保存、提交、审核、修改并通过、退回、撤回。 |
+| [`work_reports`](#work-reports) | 写报告（计划与业绩 → 写报告）中每份报告的整体信息：一个人每个日、周、月、季度、年度一行，存“其他工作”和提交时间。 |
 | [`person_leaves`](#person-leaves) | 人员请假，按整天：本人在“我的请假”中申请（status = pending），审核其业绩的负责人批准或不批准；负责人直接登记的立即批准。 |
 | [`reports`](#reports) | 综合报告（按条件生成或手写），只有创建人能看到。 |
 | [`report_versions`](#report-versions) | 报告的各个版本（内容快照）。 |
@@ -839,6 +840,7 @@ erDiagram
 | `time_label_text` | varchar(20) | 是 |  |  |
 | `priority` | enum('high','medium','low') | 是 |  |  |
 | `status` | enum('active','done','cancelled') |  | active | 状态（取值见类型） |
+| `is_report` | tinyint(1) |  | 0 | 1 = 写报告为某个任务自动生成的日报、周报、月报、季报、年报子计划，标题是“日报”等，执行人只有写报告的人。只作记录：不参与上级计划按子计划平分的完成度；任务的完成度取最近一份已通过报告里填的百分比 |
 | `owner_person_id` | bigint(20) unsigned | 是 |  | 负责人 / 制定人 |
 | `created_at` | datetime |  |  | 创建时间 |
 | `created_by` | bigint(20) unsigned | 是 |  | 创建人（users.id） |
@@ -930,6 +932,29 @@ erDiagram
 | `created_at` | datetime |  |  | 创建时间 |
 
 - 索引: 普通 `idx_report`(report_id,version_no); 主键 `PRIMARY`(id)
+
+<a id="work-reports"></a>
+#### `work_reports`
+
+写报告（计划与业绩 → 写报告）中每份报告的整体信息：一个人每个日、周、月、季度、年度一行，存“其他工作”和提交时间。报告里每个任务的内容是写在该任务的报告子计划（plans.is_report = 1）上的业绩，存在 performance_reports。
+
+| 字段 | 类型 | 可空 | 默认 | 说明 |
+|---|---|---|---|---|
+| `id` | bigint(20) unsigned AUTO_INCREMENT |  |  | 主键，自增 |
+| `org_id` | bigint(20) unsigned |  | 1 | 单位编号（目前固定为 1，预留多单位） |
+| `person_id` | bigint(20) unsigned |  |  | 人员（personnel_profiles.id） |
+| `cycle` | enum('day','week','month','quarter','annual') |  |  | day 日报 / week 周报 / month 月报 / quarter 季报 / annual 年报 |
+| `period_start` | date |  |  |  |
+| `period_end` | date |  |  |  |
+| `other_work` | text | 是 |  |  |
+| `status` | enum('draft','submitted') |  | draft | draft 草稿 / submitted 已提交（各任务的业绩另有自己的状态） |
+| `submitted_at` | datetime | 是 |  |  |
+| `created_at` | datetime |  |  | 创建时间 |
+| `created_by` | bigint(20) unsigned | 是 |  | 创建人（users.id） |
+| `updated_at` | datetime | 是 |  | 修改时间 |
+| `updated_by` | bigint(20) unsigned | 是 |  | 修改人（users.id） |
+
+- 索引: 普通 `idx_period`(cycle,period_start); 主键 `PRIMARY`(id); 唯一 `uk_period`(person_id,cycle,period_start)
 
 <a id="person-leaves"></a>
 #### `person_leaves`

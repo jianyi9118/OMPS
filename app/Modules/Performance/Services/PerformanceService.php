@@ -54,23 +54,64 @@ class PerformanceService
         return $out;
     }
 
+    /** Sub-plans that share their parent's completion: the ones made by 写报告 are a record only and stay out. */
     private static function kids(array $plans)
     {
         $kids = array();
         foreach ($plans as $id => $p) {
-            if ($p['parent_id'] !== null && isset($plans[(int) $p['parent_id']])) {
+            if ($p['parent_id'] !== null && isset($plans[(int) $p['parent_id']]) && empty($p['is_report'])) {
                 $kids[(int) $p['parent_id']][] = $id;
             }
         }
         return $kids;
     }
 
-    /** Completion of every plan (0–100, one decimal), from approved results only. */
+    /**
+     * The task % a person gave in their latest report on each task (写报告): [task_id][person_id] => %.
+     * $approvedOnly: approved results only (completion), else the person's latest figure (drafts included).
+     */
+    public static function latestReported(array $plans, array $reports, $approvedOnly)
+    {
+        $best = array();
+        foreach ($plans as $id => $p) {
+            if (empty($p['is_report']) || $p['parent_id'] === null) {
+                continue;
+            }
+            $task = (int) $p['parent_id'];
+            foreach ($p['assignees'] as $pid) {
+                $r = isset($reports[$id][$pid]) ? $reports[$id][$pid] : null;
+                if ($r === null) {
+                    continue;
+                }
+                $v = $approvedOnly ? $r['appr_progress'] : ($r['progress'] !== null ? $r['progress'] : $r['appr_progress']);
+                if ($v === null) {
+                    continue;
+                }
+                $key = (string) $p['end_date'] . '|' . (string) $p['start_date'] . '|' . sprintf('%012d', $id);
+                if (!isset($best[$task][$pid]) || $key > $best[$task][$pid][0]) {
+                    $best[$task][$pid] = array($key, round((float) $v, 2));
+                }
+            }
+        }
+        $out = array();
+        foreach ($best as $task => $byPerson) {
+            foreach ($byPerson as $pid => $x) {
+                $out[$task][$pid] = $x[1];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Completion of every plan (0–100, one decimal), from approved results only. For each assignee: their own
+     * approved %; else the task % of their latest approved report (写报告); else the average of the sub-plans.
+     */
     public static function progressMap(array $plans, array $reports)
     {
         $kids = self::kids($plans);
+        $rep = self::latestReported($plans, $reports, true);
         $memo = array();
-        $calc = function ($id) use (&$calc, &$memo, $plans, $kids, $reports) {
+        $calc = function ($id) use (&$calc, &$memo, $plans, $kids, $reports, $rep) {
             if (isset($memo[$id])) {
                 return $memo[$id];
             }
@@ -92,6 +133,8 @@ class PerformanceService
                     $r = isset($reports[$id][$pid]) ? $reports[$id][$pid] : null;
                     if ($r !== null && $r['appr_progress'] !== null) {
                         $t += (float) $r['appr_progress'];
+                    } elseif (isset($rep[$id][$pid])) {
+                        $t += $rep[$id][$pid];
                     } elseif ($roll !== null) {
                         $t += $roll;
                     }
@@ -114,6 +157,11 @@ class PerformanceService
      */
     public static function reference($personId, $planId, array $plans, array $reports)
     {
+        // the task % of the person's latest report (写报告) comes first
+        $rep = self::latestReported($plans, $reports, false);
+        if (isset($rep[(int) $planId][(int) $personId])) {
+            return round($rep[(int) $planId][(int) $personId], 1);
+        }
         $kids = self::kids($plans);
         $walk = function ($id, $depth) use (&$walk, $personId, $plans, $kids, $reports) {
             $mine = array();
@@ -408,6 +456,21 @@ class PerformanceService
         list($p, , $me) = self::writable($req, $planId);
         $submit = !empty($in['submit']);
         $v = self::validate($in, $submit);
+        return self::store($req, $p, $me, $v, $submit, $submit && self::selfApproves($req->user));
+    }
+
+    /** Field checks of a result (写报告 checks each line the same way). */
+    public static function checkResult(array $in, $submit)
+    {
+        return self::validate($in, $submit);
+    }
+
+    /**
+     * Save or submit person $me's result on plan $p (checked fields $v). $auto: in effect at once (unit heads, and
+     * daily reports from 写报告). Used by the write dialog and by 写报告.
+     */
+    public static function store(Request $req, array $p, $me, array $v, $submit, $auto)
+    {
         $r = DB::table('performance_reports')->where('plan_id', (int) $p['id'])->where('person_id', $me)->first();
         if ($r && !in_array((string) $r['status'], self::EDITABLE, true)) {
             throw HttpException::conflict('perf.err.locked');
@@ -416,7 +479,7 @@ class PerformanceService
             throw HttpException::conflict('error.stale');
         }
         $uid = $req->userId();
-        $auto = $submit && self::selfApproves($req->user);
+        $auto = $submit && $auto;
         $data = array('progress' => self::val($v, 'progress'), 'done_content' => self::val($v, 'done'), 'problems' => self::val($v, 'problems'),
             'next_steps' => self::val($v, 'next'), 'updated_at' => now(), 'updated_by' => $uid, 'status' => 'draft');
         if ($submit) {
@@ -601,7 +664,7 @@ class PerformanceService
         return DB::table('performance_reports r')->join('plans p', 'p.id', '=', 'r.plan_id')->join('personnel_profiles pp', 'pp.id', '=', 'r.person_id')
             ->leftJoin('departments d', 'd.id', '=', 'pp.dept_id')->leftJoin('users ru', 'ru.id', '=', 'r.reviewed_by')
             ->whereNull('p.deleted_at')->whereNull('pp.deleted_at')
-            ->select(array('r.*', 'p.title as plan_title', 'p.level as plan_level', 'p.start_date as plan_start', 'p.end_date as plan_end',
+            ->select(array('r.*', 'p.title as plan_title', 'p.level as plan_level', 'p.start_date as plan_start', 'p.end_date as plan_end', 'p.is_report as plan_is_report',
                 'p.time_label_mode as plan_tl_mode', 'p.time_label_text as plan_tl_text', 'p.parent_id as plan_parent', 'pp.name as person_name', 'd.name as dept_name', 'ru.display_name as reviewer_name'));
     }
 
@@ -730,6 +793,12 @@ class PerformanceService
         }
     }
 
+    /** Where the writer goes for a result: the 写报告 page at its period for a report sub-plan, else the task in 我的任务. */
+    public static function writerLink($planId, $isReport, $level, $start)
+    {
+        return !empty($isReport) ? WorkReportService::linkFor($level, $start) : '/plans/mine?plan=' . (int) $planId;
+    }
+
     /** Tell the person about the review result; the reviewers' messages about it are done. */
     private static function tellPerson(Request $req, array $r, $type, array $extra = array())
     {
@@ -738,7 +807,8 @@ class PerformanceService
         Notify::retract('performance', (int) $r['id'], array('perf_submitted', 'remind_review'));
         if ($uid !== null) {
             Notify::send(array($uid), $type, array_merge(array('by' => $req->user['name'], 'title' => (string) $r['plan_title']), $extra),
-                '/plans/mine?plan=' . (int) $r['plan_id'], 'performance', (int) $r['id'], $req->userId(), $type === 'perf_returned' ? 'warn' : 'info');
+                self::writerLink((int) $r['plan_id'], $r['plan_is_report'], (string) $r['plan_level'], (string) $r['plan_start']), 'performance', (int) $r['id'], $req->userId(),
+                $type === 'perf_returned' ? 'warn' : 'info');
         }
     }
 
@@ -828,7 +898,7 @@ class PerformanceService
         $to = Notify::userOfPerson((int) $r['person_id']);
         if ($to !== null) {
             Notify::send(array($to), 'perf_edited', array('by' => $req->user['name'], 'title' => (string) $r['plan_title']),
-                '/plans/mine?plan=' . (int) $r['plan_id'], 'performance', (int) $r['id'], $uid);
+                self::writerLink((int) $r['plan_id'], $r['plan_is_report'], (string) $r['plan_level'], (string) $r['plan_start']), 'performance', (int) $r['id'], $uid);
         }
         return array('ok' => true, 'changed' => true);
     }

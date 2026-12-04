@@ -74,10 +74,14 @@ class ReportService
         });
     }
 
+    /** Sub-plans by parent; the report sub-plans of 写报告 are read with their task instead (build()). */
     private static function kidsOf(array $vis)
     {
         $kids = array();
         foreach ($vis as $id => $p) {
+            if (!empty($p['is_report'])) {
+                continue;
+            }
             $par = $p['parent_id'] === null ? 0 : (int) $p['parent_id'];
             $kids[isset($vis[$par]) ? $par : 0][] = $id;
         }
@@ -164,7 +168,14 @@ class ReportService
             }
             return $memo[$id];
         };
-        $own = function ($id) use ($vis, $reports, $people) {
+        // results written through 写报告 (day / week / … sub-plans) read as the task's own, by date
+        $repKids = array();
+        foreach ($vis as $id => $p) {
+            if (!empty($p['is_report']) && $p['parent_id'] !== null && $inPeriod($p)) {
+                $repKids[(int) $p['parent_id']][] = $id;
+            }
+        }
+        $one = function ($id) use ($vis, $reports, $people) {
             $items = array();
             foreach ($vis[$id]['assignees'] as $a) {
                 $r = isset($reports[$id][$a]) ? $reports[$id][$a] : null;
@@ -173,6 +184,19 @@ class ReportService
                         'done' => str_or_empty($r['appr_content']), 'problems' => str_or_empty($r['appr_problems']), 'at' => (string) $r['appr_at']);
                 }
             }
+            return $items;
+        };
+        $own = function ($id) use ($one, $repKids) {
+            $items = $one($id);
+            foreach (isset($repKids[$id]) ? $repKids[$id] : array() as $k) {
+                $items = array_merge($items, $one($k));
+            }
+            usort($items, function ($a, $b) {
+                if ($a['plan']['start'] !== $b['plan']['start']) {
+                    return strcmp($a['plan']['start'], $b['plan']['start']);
+                }
+                return array_search($a['plan']['level'], PlanService::LEVELS, true) - array_search($b['plan']['level'], PlanService::LEVELS, true);
+            });
             return $items;
         };
         $below = function ($id) use (&$below, $vis, $kids, $inPeriod, $involves, $own) {
@@ -297,25 +321,107 @@ class ReportService
         return array($v['start'], $v['end'], $plans, $people);
     }
 
-    /** Build the report for a look only: nothing is stored; "Save" then calls generate() with the same conditions. */
+    /**
+     * The text of one section (一级任务) as it is first offered for editing (工作报告 → 综合报告, v0.59): its own
+     * results, then each sub-task with its people, % and results, in the current language.
+     */
+    public static function sectionText(array $s)
+    {
+        $sep = __('common.list_sep');
+        $item = function ($it) {
+            return PlanLabel::label($it['plan']) . '  ' . $it['person'] . __('common.colon') . rtrim((string) $it['done'])
+                . ($it['problems'] !== '' ? "\n" . __('report.problems', array('text' => $it['problems'])) : '');
+        };
+        $lines = array();
+        if ($s['own']) {
+            $lines[] = __('report.own_results');
+            foreach ($s['own'] as $it) {
+                $lines[] = $item($it);
+            }
+        }
+        foreach ($s['children'] as $j => $ch) {
+            if ($lines) {
+                $lines[] = '';
+            }
+            $lines[] = __('report.child_head', array('n' => $j + 1, 'title' => $ch['plan']['title'])) . '  (' . PlanLabel::label($ch['plan']) . ')';
+            $meta = __('report.child_meta', array('people' => implode($sep, $ch['assignees']), 'pct' => self::pct($ch['progress'])));
+            $list = $ch['own'] ? $ch['own'] : $ch['below'];
+            $lines[] = $meta . ($ch['own'] ? '' : '  ·  ' . __($ch['below'] ? 'report.no_own_below' : 'report.no_results'));
+            foreach ($list as $it) {
+                $lines[] = $item($it);
+            }
+        }
+        if (!$s['own'] && !$s['children']) {
+            $lines[] = __('report.no_results');
+        }
+        return implode("\n", $lines);
+    }
+
+    /** Edited texts of the sections: [plan_id => text]; $in['texts'] = [{plan_id, text}]. */
+    private static function checkTexts(array $in)
+    {
+        $v = Validator::check($in, array('title' => 'nullable|string|max:200', 'intro' => 'nullable|string|max:5000', 'outro' => 'nullable|string|max:5000', 'texts' => 'nullable|array'),
+            array('title' => 'report.field.title', 'intro' => 'report.field.intro', 'outro' => 'report.field.outro', 'texts' => 'report.field.body'));
+        $texts = array();
+        foreach (isset($v['texts']) && is_array($v['texts']) ? $v['texts'] : array() as $x) {
+            if (!is_array($x) || !isset($x['plan_id']) || !isset($x['text']) || !is_string($x['text'])) {
+                continue;
+            }
+            if (mb_strlen($x['text']) > 20000) {
+                throw ValidationException::field('text.' . (int) $x['plan_id'], 'validation.max', array('field' => __('report.field.body'), 'max' => 20000));
+            }
+            $texts[(int) $x['plan_id']] = rtrim($x['text']);
+        }
+        $v['texts'] = $texts;
+        return $v;
+    }
+
+    /** Put the edited texts into the sections; a section nobody touched keeps the offered text. */
+    private static function withTexts(array $content, array $texts)
+    {
+        foreach ($content['sections'] as $i => $s) {
+            $id = (int) $s['plan']['id'];
+            $content['sections'][$i]['text'] = isset($texts[$id]) ? $texts[$id] : (isset($s['text']) ? $s['text'] : self::sectionText($s));
+        }
+        return $content;
+    }
+
+    /** The intro to store: none while it is the automatic one (then it follows the language). */
+    private static function introToStore($intro, array $content)
+    {
+        $intro = $intro === null ? '' : trim((string) $intro);
+        $auto = __('report.default_intro', array('start' => $content['start'], 'end' => $content['end'], 'tasks' => $content['stats']['tasks'], 'items' => $content['stats']['items']));
+        return $intro === '' || $intro === $auto ? null : $intro;
+    }
+
+    /** Build the report to edit: nothing is stored; 生成报告 then calls generate() with the same conditions and the texts. */
     public static function preview(Request $req, array $in)
     {
         list($start, $end, $plans, $people) = self::checkConditions($req->user, $in);
+        $content = self::withTexts(self::build($req->user, $start, $end, $plans, $people), array());
         return array('kind' => 'gen', 'title' => self::defaultTitle($start, $end), 'start' => $start, 'end' => $end, 'as_of' => now(),
-            'intro' => '', 'outro' => '', 'content' => self::build($req->user, $start, $end, $plans, $people));
+            'intro' => '', 'outro' => '', 'content' => $content);
     }
 
+    /** 生成报告: store the report for the conditions, with the edited title, intro, outro and section texts. */
     public static function generate(Request $req, array $in)
     {
         list($start, $end, $plans, $people) = self::checkConditions($req->user, $in);
-        $content = self::build($req->user, $start, $end, $plans, $people);
+        $t = self::checkTexts($in);
+        $content = self::withTexts(self::build($req->user, $start, $end, $plans, $people), $t['texts']);
+        $title = self::opt($t, 'title');
+        if ($title !== null && $title === self::defaultTitle($start, $end)) {
+            $title = null;
+        }
+        $intro = self::introToStore(isset($t['intro']) ? $t['intro'] : null, $content);
+        $outro = self::opt($t, 'outro');
         $uid = $req->userId();
-        $id = DB::transaction(function () use ($start, $end, $plans, $people, $content, $uid) {
-            $id = DB::table('reports')->insert(array('org_id' => (int) config('app.org_id', 1), 'kind' => 'gen', 'title' => null, 'period_start' => $start, 'period_end' => $end,
+        $id = DB::transaction(function () use ($start, $end, $plans, $people, $content, $uid, $title, $intro, $outro) {
+            $id = DB::table('reports')->insert(array('org_id' => (int) config('app.org_id', 1), 'kind' => 'gen', 'title' => $title, 'period_start' => $start, 'period_end' => $end,
                 'plan_ids' => $plans === null ? null : json_encode($plans), 'person_ids' => $people === null ? null : json_encode($people), 'data_as_of' => now(),
                 'current_version' => 1, 'created_by' => $uid, 'created_at' => now()));
-            DB::table('report_versions')->insert(array('report_id' => $id, 'version_no' => 1, 'title' => null, 'period_start' => $start, 'period_end' => $end,
-                'content' => json_encode($content, JSON_UNESCAPED_UNICODE), 'created_by' => $uid, 'created_at' => now()));
+            DB::table('report_versions')->insert(array('report_id' => $id, 'version_no' => 1, 'title' => $title, 'period_start' => $start, 'period_end' => $end,
+                'intro' => $intro, 'outro' => $outro, 'content' => json_encode($content, JSON_UNESCAPED_UNICODE), 'created_by' => $uid, 'created_at' => now()));
             return $id;
         });
         Audit::op($req->user, 'report', 'report_generated', 'report', $id, self::defaultTitle($start, $end), array('tasks' => $content['stats']['tasks'], 'items' => $content['stats']['items']), $req->ip());
@@ -352,6 +458,16 @@ class ReportService
      */
     public static function index(Request $req, array $f, $page = 1, $size = 30)
     {
+        list($out, $all, $ranges) = self::ownList($req, $f);
+        $page = max(1, (int) $page);
+        $size = min(200, max(1, (int) $size));
+        return array('rows' => array_slice($out, ($page - 1) * $size, $size), 'total' => count($out), 'page' => $page, 'size' => $size, 'all' => $all,
+            'ranges' => $ranges);
+    }
+
+    /** My reports after the filters, newest first: [rows, count before filtering, ranges] (工作报告 → 报告列表 merges them). */
+    public static function ownList(Request $req, array $f)
+    {
         $rows = DB::table('reports')->where('created_by', $req->userId())->whereNull('deleted_at')->orderBy('id', 'DESC')->get();
         $range = null;
         $per = isset($f['per']) ? (string) $f['per'] : 'all';
@@ -385,10 +501,7 @@ class ReportService
         usort($out, function ($a, $b) {
             return $a['updated_at'] === $b['updated_at'] ? $b['id'] - $a['id'] : strcmp($b['updated_at'], $a['updated_at']);
         });
-        $page = max(1, (int) $page);
-        $size = min(200, max(1, (int) $size));
-        return array('rows' => array_slice($out, ($page - 1) * $size, $size), 'total' => count($out), 'page' => $page, 'size' => $size, 'all' => count($rows),
-            'ranges' => $ranges);
+        return array($out, count($rows), $ranges);
     }
 
     // ---------- one report ----------
@@ -425,12 +538,21 @@ class ReportService
             $versions[] = array('no' => (int) $x['version_no'], 'at' => (string) $x['created_at'], 'by' => str_or_empty($x['by_name']));
         }
         $title = $v['title'] !== null && (string) $v['title'] !== '' ? (string) $v['title'] : ((string) $r['kind'] === 'gen' ? self::defaultTitle((string) $v['period_start'], (string) $v['period_end']) : '');
+        $content = $v['content'] === null ? null : json_decode((string) $v['content'], true);
+        if (is_array($content) && isset($content['sections'])) {
+            // reports made before the sections were editable: offer the text to edit, the paper still shows the details
+            foreach ($content['sections'] as $i => $s) {
+                if (!isset($s['text'])) {
+                    $content['sections'][$i]['text_draft'] = self::sectionText($s);
+                }
+            }
+        }
         return array(
             'id' => (int) $r['id'], 'kind' => (string) $r['kind'], 'title' => $title, 'title_custom' => str_or_empty($v['title']),
             'start' => str_or_empty($v['period_start']), 'end' => str_or_empty($v['period_end']), 'as_of' => str_or_empty($r['data_as_of']),
             'version' => (int) $v['version_no'], 'current' => (int) $r['current_version'], 'versions' => $versions,
             'intro' => str_or_empty($v['intro']), 'outro' => str_or_empty($v['outro']), 'body' => str_or_empty($v['body']),
-            'content' => $v['content'] === null ? null : json_decode((string) $v['content'], true), 'docs' => Files::forRecord('report', (int) $r['id']),
+            'content' => $content, 'docs' => Files::forRecord('report', (int) $r['id']),
         );
     }
 
@@ -443,10 +565,18 @@ class ReportService
             throw HttpException::conflict('error.stale');
         }
         if ((string) $r['kind'] === 'gen') {
-            $v = Validator::check($in, array('title' => 'nullable|string|max:200', 'intro' => 'nullable|string|max:5000', 'outro' => 'nullable|string|max:5000'),
-                array('title' => 'report.field.title', 'intro' => 'report.field.intro', 'outro' => 'report.field.outro'));
-            $row = array('title' => self::opt($v, 'title'), 'period_start' => $cur['period_start'], 'period_end' => $cur['period_end'],
-                'intro' => self::opt($v, 'intro'), 'outro' => self::opt($v, 'outro'), 'content' => $cur['content'], 'body' => null);
+            $v = self::checkTexts($in);
+            $content = json_decode((string) $cur['content'], true);
+            if ($v['texts']) {
+                $content = self::withTexts($content, $v['texts']);
+            }
+            $title = self::opt($v, 'title');
+            if ($title !== null && $title === self::defaultTitle((string) $cur['period_start'], (string) $cur['period_end'])) {
+                $title = null;
+            }
+            $row = array('title' => $title, 'period_start' => $cur['period_start'], 'period_end' => $cur['period_end'],
+                'intro' => self::introToStore(isset($v['intro']) ? $v['intro'] : null, $content), 'outro' => self::opt($v, 'outro'),
+                'content' => json_encode($content, JSON_UNESCAPED_UNICODE), 'body' => null);
         } else {
             $v = self::manualFields($in);
             if ($v['body'] === null && self::docCount((int) $r['id']) === 0) {
@@ -630,6 +760,15 @@ class ReportService
         foreach ($c['sections'] as $i => $s) {
             $b[] = array('type' => 'h1', 'text' => __('report.sec_head', array('n' => $i + 1, 'title' => $s['plan']['title'])),
                 'tag' => __('report.sec_meta', array('scope' => $s['plan']['dept'] !== '' ? $s['plan']['dept'] : __('plan.unit'), 'pct' => self::pct($s['progress']))));
+            if (isset($s['text'])) {
+                // written in 工作报告 → 综合报告: the edited text, one paragraph per line
+                foreach (preg_split('/\r?\n/', (string) $s['text']) as $line) {
+                    if (trim($line) !== '') {
+                        $b[] = array('type' => 'p', 'text' => $line);
+                    }
+                }
+                continue;
+            }
             if ($s['own']) {
                 $b[] = array('type' => 'note', 'text' => __('report.own_results'));
                 foreach ($s['own'] as $it) {

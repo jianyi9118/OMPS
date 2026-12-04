@@ -190,4 +190,53 @@ class ReportTest extends TestCase
         $this->same(1, $this->data($this->request('GET', '/api/v1/reports'))['total']);
         @unlink($pdf);
     }
+
+    /** 工作报告 → 综合报告 (v0.59): one box per section, stored with the report, never touching results; the merged list. */
+    public function testEditableSectionsAndMergedList()
+    {
+        $this->data4();
+        $this->login($this->f['uLead']['username']);
+        $pv = $this->data($this->request('POST', '/api/v1/reports/preview', array('start' => '2026-10-01', 'end' => '2026-11-30')));
+        $this->ok(count($pv['content']['sections']) > 0);
+        foreach ($pv['content']['sections'] as $s) {
+            $this->ok(is_string($s['text']) && $s['text'] !== '', 'every section is offered as text');
+        }
+        $this->contains('完成平台第一阶段验收', implode("\n", array_map(function ($s) { return $s['text']; }, $pv['content']['sections'])), 'with the results in it');
+        $sid = $pv['content']['sections'][0]['plan']['id'];
+        $before = (int) DB::value('SELECT COUNT(*) FROM performance_reports');
+        $r = $this->request('POST', '/api/v1/reports/generate', array('start' => '2026-10-01', 'end' => '2026-11-30', 'title' => '10–11 月技术部报告',
+            'intro' => '', 'outro' => '下月继续推进。', 'texts' => array(array('plan_id' => $sid, 'text' => "我改过的这一节\n第二行"))));
+        $this->status(200, $r);
+        $id = $this->data($r)['id'];
+        $d = $this->data($this->request('GET', '/api/v1/reports/' . $id));
+        $this->same('10–11 月技术部报告', $d['title']);
+        $this->same("我改过的这一节\n第二行", $d['content']['sections'][0]['text']);
+        $this->same('', $d['intro'], 'the automatic intro is not stored');
+        $this->same('下月继续推进。', $d['outro']);
+        $blocks = \Omps\Modules\Report\Services\ReportService::bodyBlocks($d);
+        $this->ok(in_array('第二行', array_map(function ($b) { return $b['text']; }, $blocks), true), 'Word: one paragraph per line of the edited section');
+        $this->same($before, (int) DB::value('SELECT COUNT(*) FROM performance_reports'), 'nobody\'s results change');
+        $this->same(0, (int) DB::value('SELECT COUNT(*) FROM performance_reports WHERE done_content LIKE ?', array('%我改过%')));
+
+        // edit again: a new version with the new text, the old version kept
+        $this->status(200, $this->request('PUT', '/api/v1/reports/' . $id, array('title' => '10–11 月技术部报告', 'intro' => '', 'outro' => '',
+            'texts' => array(array('plan_id' => $sid, 'text' => '第二版')), 'version' => 1)));
+        $this->same('第二版', $this->data($this->request('GET', '/api/v1/reports/' . $id))['content']['sections'][0]['text']);
+        $this->same("我改过的这一节\n第二行", $this->data($this->request('GET', '/api/v1/reports/' . $id, null, array('v' => 1)))['content']['sections'][0]['text']);
+
+        // the report list of 工作报告 holds my 综合报告 and the people's daily to annual reports
+        $docs = $this->data($this->request('GET', '/api/v1/work-reports', null, array('cycle' => 'doc')));
+        $this->same(array($id), array_map(function ($x) { return $x['id']; }, $docs['rows']));
+        $this->same('doc', $docs['rows'][0]['type']);
+        $all = $this->data($this->request('GET', '/api/v1/work-reports'));
+        $types = array_unique(array_map(function ($x) { return $x['type']; }, $all['rows']));
+        sort($types);
+        $this->same(array('doc', 'person'), $types);
+        $this->same(0, count(array_filter($this->data($this->request('GET', '/api/v1/work-reports', null, array('person_id' => $this->f['wang'])))['rows'],
+            function ($x) { return $x['type'] === 'doc'; })), 'someone else picked: no 综合报告');
+        // the old page leads to the list
+        $res = $this->request('GET', '/reports', null, array('id' => $id));
+        $this->same(302, $res->status);
+        $this->contains('write', (string) $res->headers['Location']);
+    }
 }

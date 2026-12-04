@@ -4,7 +4,7 @@
 
 For: developers who maintain or extend OMPS.
 
-> The column lists are generated from the actual database (up to migration `2026_12_07_000021`: 66 tables, 705 columns); table and key column descriptions are written by hand. Update this file after changing the schema.
+> The column lists are generated from the actual database (up to migration `2026_12_08_000022`: 67 tables, 719 columns); table and key column descriptions are written by hand. Update this file after changing the schema.
 
 ## 1. Overview
 
@@ -118,6 +118,7 @@ erDiagram
 | [`plan_assignments`](#plan-assignments) | Who a plan is assigned to (several people allowed) |
 | [`performance_reports`](#performance-reports) | Results: one per plan and assignee |
 | [`performance_versions`](#performance-versions) | Every save, submit, approval, edit-and-approve, return and withdrawal of a result |
+| [`work_reports`](#work-reports) | The report as a whole in Write reports (Plans & Results → Write reports): one row per person and day / week / month / quarter / year, with the "other work" text and the submitted time |
 | [`person_leaves`](#person-leaves) | Leave of a person, whole days: applied for in My leave (status pending) and approved or rejected by the leader who reviews the person's results; leave a leader records directly is approved at once |
 | [`reports`](#reports) | Comprehensive reports (generated from conditions or written by hand); only the creator sees them |
 | [`report_versions`](#report-versions) | Versions of a report (content snapshots) |
@@ -839,6 +840,7 @@ The plan tree (long-term, annual, quarter, month, week, day). level follows the 
 | `time_label_text` | varchar(20) | yes |  |  |
 | `priority` | enum('high','medium','low') | yes |  |  |
 | `status` | enum('active','done','cancelled') |  | active | Status (values in the type) |
+| `is_report` | tinyint(1) |  | 0 | 1 = a daily / weekly / monthly / quarterly / annual report sub-plan made by Write reports for a task, titled "Daily report" etc., assigned only to the writer. A record only: it does not share its parent’s completion; the task takes the % of the latest approved report |
 | `owner_person_id` | bigint(20) unsigned | yes |  | Owner |
 | `created_at` | datetime |  |  | Created at |
 | `created_by` | bigint(20) unsigned | yes |  | Created by (users.id) |
@@ -930,6 +932,29 @@ Every save, submit, approval, edit-and-approve, return and withdrawal of a resul
 | `created_at` | datetime |  |  | Created at |
 
 - Indexes: index `idx_report`(report_id,version_no); primary `PRIMARY`(id)
+
+<a id="work-reports"></a>
+#### `work_reports`
+
+The report as a whole in Write reports (Plans & Results → Write reports): one row per person and day / week / month / quarter / year, with the "other work" text and the submitted time. The line of each task is a result on that task’s report sub-plan (plans.is_report = 1), stored in performance_reports.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | bigint(20) unsigned AUTO_INCREMENT |  |  | Primary key, auto increment |
+| `org_id` | bigint(20) unsigned |  | 1 | Organization (always 1 for now; reserved for several units) |
+| `person_id` | bigint(20) unsigned |  |  | Person (personnel_profiles.id) |
+| `cycle` | enum('day','week','month','quarter','annual') |  |  | day / week / month / quarter / annual |
+| `period_start` | date |  |  |  |
+| `period_end` | date |  |  |  |
+| `other_work` | text | yes |  |  |
+| `status` | enum('draft','submitted') |  | draft | draft / submitted (each task line has its own result status) |
+| `submitted_at` | datetime | yes |  |  |
+| `created_at` | datetime |  |  | Created at |
+| `created_by` | bigint(20) unsigned | yes |  | Created by (users.id) |
+| `updated_at` | datetime | yes |  | Updated at |
+| `updated_by` | bigint(20) unsigned | yes |  | Updated by (users.id) |
+
+- Indexes: index `idx_period`(cycle,period_start); primary `PRIMARY`(id); unique `uk_period`(person_id,cycle,period_start)
 
 <a id="person-leaves"></a>
 #### `person_leaves`

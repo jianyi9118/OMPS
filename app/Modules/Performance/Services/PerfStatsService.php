@@ -344,6 +344,39 @@ class PerfStatsService
         return $items;
     }
 
+    /**
+     * Reports that were due and are missing (写报告 → 报告记录 "显示未交"), by the same rules as the statistics:
+     * [{person_id, cycle, key, start, end, due}]. $from / $to may be '' (from the person's start / up to today).
+     */
+    public static function missingFor(array $personIds, $from, $to, array $cycles)
+    {
+        if (!$personIds) {
+            return array();
+        }
+        $rows = DB::table('personnel_profiles p')->active()->whereIn('p.id', $personIds)->select(array('p.id', 'p.name', 'p.hire_date', 'p.created_at'))->get();
+        $users = self::usersOf($personIds);
+        $people = array();
+        foreach ($rows as $r) {
+            $id = (int) $r['id'];
+            if (empty($users[$id])) {
+                continue;
+            }
+            $floor = substr((string) $r['created_at'], 0, 10);
+            if ($r['hire_date'] !== null && (string) $r['hire_date'] > $floor) {
+                $floor = (string) $r['hire_date'];
+            }
+            $people[$id] = array('id' => $id, 'floor' => $floor, 'users' => $users[$id]);
+        }
+        $f = self::args(array('from' => $from, 'to' => $to));
+        $out = array();
+        foreach (self::reportItems($people, $f, date('Y-m-d'), array_values(array_intersect(self::CYCLES, $cycles))) as $it) {
+            if ($it['state'] === 'missing') {
+                $out[] = array('person_id' => $it['person_id'], 'cycle' => $it['cycle'], 'key' => $it['key'], 'start' => $it['start'], 'end' => $it['end'], 'due' => $it['due']);
+            }
+        }
+        return $out;
+    }
+
     /** Workdays (Y-m-d) in [start, end]. */
     private static function workdaysIn(WorkCalendar $cal, $start, $end)
     {

@@ -354,7 +354,7 @@ class PlanService
             'owner_person_id' => int_or_null($p['owner_person_id']), 'assignees' => $p['assignees'], 'assignee_names' => $p['assignee_names'],
             'assignee_depts' => isset($p['assignee_depts']) ? $p['assignee_depts'] : array(),
             'kind' => isset($p['kind_eff']) ? $p['kind_eff'] : 'project', 'kind_auto' => isset($p['kind_auto']) ? $p['kind_auto'] : 'project',
-            'kind_set' => isset($p['kind']) && $p['kind'] !== null,
+            'kind_set' => isset($p['kind']) && $p['kind'] !== null, 'report' => !empty($p['is_report']),
             'context' => $context, 'caps' => $context ? array('add' => array(), 'edit' => false, 'del' => false, 'assign' => false) : self::caps($user, $p, $p['assignees']),
         );
     }
@@ -771,6 +771,31 @@ class PlanService
         Audit::change($req, 'plan', 'plan_created', 'plan', $id, $v['title'], null, array('level' => $v['level'], 'parent' => $parent ? $parent['title'] : null,
             'start' => $v['start'], 'end' => $v['end'], 'assignees' => self::names($assignees), 'kind' => $kind === null ? 'auto' : $kind));
         return array('id' => $id, 'warnings' => self::warnings($id));
+    }
+
+    /**
+     * 写报告: the sub-plan of a task for one day / week / month / quarter / year, made on the writer's behalf (members
+     * may make it even where they could not add such a plan by hand). Assigned to the writer only; is_report = 1.
+     */
+    public static function createReportPlan(Request $req, array $task, $level, $start, $end, $title, $personId)
+    {
+        $uid = $req->userId();
+        $dept = $req->user['dept_id'] !== null ? (int) $req->user['dept_id'] : int_or_null($task['dept_id']);
+        $id = DB::transaction(function () use ($task, $level, $start, $end, $title, $personId, $uid, $dept) {
+            $id = DB::table('plans')->insert(array(
+                'org_id' => (int) config('app.org_id', 1), 'parent_id' => (int) $task['id'], 'dept_id' => $dept, 'level' => $level, 'kind' => null,
+                'period_key' => self::periodKey($level, $start, $end), 'code' => self::newCode(), 'title' => $title,
+                'start_date' => $start, 'end_date' => $end, 'time_label_mode' => 'auto', 'time_label_text' => null, 'status' => 'active', 'is_report' => 1,
+                'owner_person_id' => (int) $personId, 'created_at' => now(), 'created_by' => $uid,
+            ));
+            DB::table('plan_paths')->insert(array('ancestor_id' => $id, 'descendant_id' => $id, 'depth' => 0));
+            DB::statement('INSERT INTO plan_paths (ancestor_id, descendant_id, depth) SELECT ancestor_id, ?, depth + 1 FROM plan_paths WHERE descendant_id = ?', array($id, (int) $task['id']));
+            DB::table('plan_assignments')->insert(array('plan_id' => $id, 'person_id' => (int) $personId, 'assigned_by' => $uid, 'created_at' => now()));
+            return $id;
+        });
+        Audit::change($req, 'plan', 'plan_created', 'plan', $id, $title, null, array('level' => $level, 'parent' => (string) $task['title'], 'start' => $start, 'end' => $end,
+            'assignees' => self::names(array((int) $personId)), 'kind' => 'report'));
+        return $id;
     }
 
     private static function names(array $personIds)

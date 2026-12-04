@@ -139,8 +139,8 @@ app/Modules/Device/
 | Organization | 部门、人员列表、调动、待审核资料 | `DeptService`、`StaffService` | `depts.js`、`staff.js` |
 | Personnel | 人员档案详情、本人资料、家属、导入导出 | `PersonnelService`、`ChangeRequests`、`FamilyService`、`ImportExport`、`Fields` | `person.js`、`profile.js`、`family.js` |
 | Plan | 计划树、我的任务、时间显示 | `PlanService`、`PlanLabel` | `plans.js`、`plan.js`、`planview.js`（阅览方式） |
-| Performance | 写业绩、业绩审核、完成度汇总、执行统计 | `PerformanceService`、`PerfStatsService`、`LeaveService`（请假） | `perf.js`、`review.js`、`perfstats.js`、`leaves.js` + `leavemgr.js`（组织与人员管理 → 请假管理）、`leave.js`（我的请假） |
-| Report | 综合报告 | `ReportService` | `reports.js` |
+| Performance | 写业绩、写报告、业绩审核、完成度汇总、执行统计 | `PerformanceService`、`WorkReportService`（写报告：日报至年报、报告记录）、`PerfStatsService`、`LeaveService`（请假） | `perf.js`、`workreport.js`（计划与业绩 → 工作报告：日报到年报、报告列表）、`review.js`、`perfstats.js`、`leaves.js` + `leavemgr.js`（组织与人员管理 → 请假管理）、`leave.js`（我的请假） |
+| Report | 综合报告（v0.59 起没有自己的菜单，在“工作报告”页面中） | `ReportService` | `reports.js`（汇编和编辑、预览、打印、下载、手写报告；由 `workreport.js` 调用） |
 | Affairs | 待办与通知（待处理 · 通知 · 已处理，铃铛）、工作事项（写、上报、下发、转发）、提醒规则与定时提醒 | `TodoService`、`IssueService`、`NotificationService`、`RuleService`、`Scheduler`、`ReminderCalc` | `inbox.js`、`issues.js`、`rules.js` |
 | Device | 设备档案、使用与监测、故障与维修、采集客户端接口 | `DeviceService`、`DeviceImport`、`CollectorService`、`RepairService` | `devices.js`、`device.js`（公共部分）、`monitor.js`、`repair.js` |
 | Custom | 自定义字段、主题与 Logo、Word 模板 | `FieldService`、`ThemeService`、`DocTemplateService` | `custom.js` |

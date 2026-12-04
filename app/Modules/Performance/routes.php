@@ -6,6 +6,11 @@ $c = 'Omps\Modules\Performance\Controllers\PerformanceController@';
 $router->group(array('perm' => 'plan.view'), function ($r) use ($c) {
     $r->get('/api/v1/perf/plans/{id}', $c . 'forPlan');
     $r->get('/api/v1/perf/reports/{id}/history', $c . 'history');
+    // 写报告: the page, my report form, report history of me and the people in my review scope
+    $r->get('/plans/write', $c . 'writePage');
+    $r->get('/api/v1/work-reports/form', $c . 'workForm');
+    $r->get('/api/v1/work-reports', $c . 'workIndex');
+    $r->get('/api/v1/work-reports/view', $c . 'workShow');
 });
 
 // my own result on a task assigned to me
@@ -14,6 +19,7 @@ $router->group(array('perm' => 'perf.edit'), function ($r) use ($c) {
     $r->put('/api/v1/perf/plans/{id}/mine', $c . 'save');
     $r->post('/api/v1/perf/plans/{id}/mine/files', $c . 'upload');
     $r->post('/api/v1/perf/reports/{id}/withdraw', $c . 'withdraw');
+    $r->put('/api/v1/work-reports', $c . 'workSave');
 });
 
 // review (fixed chain: scope covers the person, never oneself)

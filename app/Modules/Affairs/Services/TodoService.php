@@ -92,21 +92,24 @@ class TodoService
         // my own results: returned ones, and tasks that need a result now
         if ($user['person_id'] !== null && Permission::can($user, 'perf.edit')) {
             $me = (int) $user['person_id'];
-            foreach (DB::select("SELECT r.id, r.plan_id, r.review_comment, r.reviewed_at, p.title FROM performance_reports r JOIN plans p ON p.id = r.plan_id
+            $link = function ($id, $isReport, $level, $start) {
+                return \Omps\Modules\Performance\Services\PerformanceService::writerLink($id, $isReport, $level, $start);
+            };
+            foreach (DB::select("SELECT r.id, r.plan_id, r.review_comment, r.reviewed_at, p.title, p.level, p.start_date, p.is_report FROM performance_reports r JOIN plans p ON p.id = r.plan_id
                 WHERE r.person_id = ? AND r.status = 'returned' AND p.deleted_at IS NULL ORDER BY r.reviewed_at LIMIT " . self::LIMIT, array($me)) as $r) {
                 $rows[] = array('kind' => 'perf_returned', 'params' => array('title' => (string) $r['title'], 'reason' => str_or_empty($r['review_comment'])),
-                    'link' => '/plans/mine?plan=' . (int) $r['plan_id'], 'at' => str_or_empty($r['reviewed_at']), 'biz' => array('performance', (int) $r['id']));
+                    'link' => $link((int) $r['plan_id'], $r['is_report'], (string) $r['level'], (string) $r['start_date']), 'at' => str_or_empty($r['reviewed_at']), 'biz' => array('performance', (int) $r['id']));
             }
             $today = date('Y-m-d');
             $cal = \Omps\Engines\WorkCalendar::fromSettings();
             $nextWork = date('Y-m-d', $cal->addWorkdays(\Omps\Engines\WorkCalendar::day(time()), 1));
-            foreach (DB::select("SELECT p.id, p.title, p.level, p.end_date FROM plan_assignments a JOIN plans p ON p.id = a.plan_id
+            foreach (DB::select("SELECT p.id, p.title, p.level, p.start_date, p.end_date, p.is_report FROM plan_assignments a JOIN plans p ON p.id = a.plan_id
                 LEFT JOIN performance_reports r ON r.plan_id = p.id AND r.person_id = a.person_id
                 WHERE a.person_id = ? AND p.deleted_at IS NULL AND p.status = 'active' AND (r.id IS NULL OR r.status IN ('draft','withdrawn'))
                   AND ((p.level = 'day' AND p.start_date <= ? AND p.end_date >= ?) OR (p.level <> 'day' AND p.level <> 'long' AND p.end_date >= ? AND p.end_date <= ?))
                 ORDER BY p.end_date, p.id LIMIT " . self::LIMIT, array($me, $today, $today, $today, $nextWork)) as $p) {
                 $rows[] = array('kind' => 'perf_write', 'params' => array('title' => (string) $p['title'], 'end' => (string) $p['end_date'], 'level' => array('t' => 'plan.level.' . $p['level'])),
-                    'link' => '/plans/mine?plan=' . (int) $p['id'], 'at' => (string) $p['end_date'] . ' 00:00:00', 'due' => (string) $p['end_date'], 'biz' => array('plan', (int) $p['id']));
+                    'link' => $link((int) $p['id'], $p['is_report'], (string) $p['level'], (string) $p['start_date']), 'at' => (string) $p['end_date'] . ' 00:00:00', 'due' => (string) $p['end_date'], 'biz' => array('plan', (int) $p['id']));
             }
         }
 

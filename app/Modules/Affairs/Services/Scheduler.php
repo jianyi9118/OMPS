@@ -323,7 +323,7 @@ class Scheduler
     private static function perfDaily(array $rule)
     {
         $today = date('Y-m-d', self::$now);
-        $plans = DB::select("SELECT id, title FROM plans WHERE deleted_at IS NULL AND status = 'active' AND level = 'day' AND start_date <= ? AND end_date >= ?", array($today, $today));
+        $plans = DB::select("SELECT id, title, level, start_date, is_report FROM plans WHERE deleted_at IS NULL AND status = 'active' AND level = 'day' AND start_date <= ? AND end_date >= ?", array($today, $today));
         $byId = array();
         foreach ($plans as $p) {
             $byId[(int) $p['id']] = $p;
@@ -343,7 +343,7 @@ class Scheduler
                 continue;
             }
             self::fire($rule, 'plan#' . $pid, array_values($people), null, $rule['triggers'], 0, 'remind_perf_daily', array('title' => (string) $byId[$pid]['title']),
-                '/plans/mine?plan=' . $pid, 'plan', $pid);
+                \Omps\Modules\Performance\Services\PerformanceService::writerLink($pid, $byId[$pid]['is_report'], (string) $byId[$pid]['level'], (string) $byId[$pid]['start_date']), 'plan', $pid);
         }
     }
 
@@ -351,7 +351,7 @@ class Scheduler
     {
         $today = date('Y-m-d', self::$now);
         $limit = date('Y-m-d', self::$now + 86400 * 21);
-        $plans = DB::select("SELECT id, title, end_date FROM plans WHERE deleted_at IS NULL AND status = 'active' AND level IN ('annual','quarter','month','week') AND end_date >= ? AND end_date <= ?",
+        $plans = DB::select("SELECT id, title, level, start_date, end_date, is_report FROM plans WHERE deleted_at IS NULL AND status = 'active' AND level IN ('annual','quarter','month','week') AND end_date >= ? AND end_date <= ?",
             array($today, $limit));
         $byId = array();
         foreach ($plans as $p) {
@@ -360,7 +360,8 @@ class Scheduler
         foreach (self::missingResults(array_keys($byId)) as $pid => $people) {
             $end = WorkCalendar::at(self::ts($byId[$pid]['end_date']), self::$cal->end);
             self::fire($rule, 'plan#' . $pid, array_values($people), $end, $rule['triggers'], 0, 'remind_perf_period',
-                array('title' => (string) $byId[$pid]['title'], 'end' => (string) $byId[$pid]['end_date']), '/plans/mine?plan=' . $pid, 'plan', $pid, $end + 60);
+                array('title' => (string) $byId[$pid]['title'], 'end' => (string) $byId[$pid]['end_date']),
+                \Omps\Modules\Performance\Services\PerformanceService::writerLink($pid, $byId[$pid]['is_report'], (string) $byId[$pid]['level'], (string) $byId[$pid]['start_date']), 'plan', $pid, $end + 60);
         }
     }
 
